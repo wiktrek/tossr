@@ -1,0 +1,302 @@
+package main
+
+import (
+	"crypto/cipher"
+	"database/sql"
+	"errors"
+	"hash/fnv"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+type uploadReq struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	Path string `json:"path"` // optional relative path for folder uploads ("a/b/file.txt")
+}
+
+type uploadSlot struct {
+	ID    string `json:"id"`
+	Token string `json:"token"`
+	Name  string `json:"name"`
+}
+
+type uploadRow struct {
+	ID, TokenHash, UserID, FolderID, DropID, SubmissionID, Name string
+	Size, Received                                              int64
+}
+
+func (a *App) createUploadSlot(q querier, userID, folderID, dropID, submissionID, name string, size int64) (*uploadSlot, error) {
+	s := &uploadSlot{ID: newID(), Token: randToken(24), Name: name}
+	_, err := q.Exec(`INSERT INTO uploads(id, token_hash, user_id, folder_id, drop_id, submission_id, name, size, received, created_at)
+		VALUES(?,?,?,?,?,?,?,?,0,?)`, s.ID, hashToken(s.Token), userID, nullable(folderID), nullable(dropID), nullable(submissionID), name, size, now())
+	return s, err
+}
+
+func (a *App) validateSizes(files []uploadReq) (int64, error) {
+	if len(files) == 0 {
+		return 0, errf(400, "no files")
+	}
+	if len(files) > 5000 {
+		return 0, errf(400, "too many files in one batch")
+	}
+	var total int64
+	for _, f := range files {
+		if f.Size < 0 {
+			return 0, errf(400, "invalid size")
+		}
+		if a.settings().MaxFileSize > 0 && f.Size > a.settings().MaxFileSize {
+			return 0, errf(413, "%s is larger than the server limit of %s", sanitizeName(f.Name), formatSize(a.settings().MaxFileSize))
+		}
+		total += f.Size
+	}
+	return total, nil
+}
+
+// POST /api/uploads — owner uploads into their own storage.
+func (a *App) handleInitUpload(w http.ResponseWriter, r *http.Request, u *User) error {
+	var body struct {
+		FolderID string      `json:"folder_id"`
+		Files    []uploadReq `json:"files"`
+	}
+	if err := requirePerm(u, "upload"); err != nil {
+		return err
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	total, err := a.validateSizes(body.Files)
+	if err != nil {
+		return err
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if body.FolderID != "" {
+		if _, err := getFolder(tx, u.ID, body.FolderID); err != nil {
+			return err
+		}
+	}
+	if err := checkQuota(tx, u.ID, total); err != nil {
+		return err
+	}
+	slots := make([]*uploadSlot, 0, len(body.Files))
+	dirCache := map[string]string{"": body.FolderID}
+	for _, f := range body.Files {
+		folder := body.FolderID
+		if dir := path.Dir(strings.Trim(path.Clean("/"+strings.ReplaceAll(f.Path, "\\", "/")), "/")); f.Path != "" && dir != "." && dir != "" {
+			if folder, err = a.mkdirAll(tx, u.ID, dir, dirCache); err != nil {
+				return err
+			}
+		}
+		s, err := a.createUploadSlot(tx, u.ID, folder, "", "", sanitizeName(f.Name), f.Size)
+		if err != nil {
+			return err
+		}
+		slots = append(slots, s)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return writeJSON(w, 200, map[string]any{"uploads": slots, "chunk_size": a.settings().ChunkSize})
+}
+
+func (a *App) mkdirAll(q querier, userID, dir string, cache map[string]string) (string, error) {
+	if id, ok := cache[dir]; ok {
+		return id, nil
+	}
+	parent := cache[""]
+	if p := path.Dir(dir); p != "." {
+		var err error
+		if parent, err = a.mkdirAll(q, userID, p, cache); err != nil {
+			return "", err
+		}
+	}
+	id, err := ensureFolder(q, userID, parent, path.Base(dir))
+	if err != nil {
+		return "", err
+	}
+	cache[dir] = id
+	return id, nil
+}
+
+var uploadLocks [256]sync.Mutex
+
+func (a *App) lockUpload(id string) func() {
+	h := fnv.New32a()
+	h.Write([]byte(id))
+	mu := &uploadLocks[h.Sum32()%uint32(len(uploadLocks))]
+	mu.Lock()
+	return mu.Unlock
+}
+
+func (a *App) loadUpload(id, token string) (*uploadRow, error) {
+	u := &uploadRow{}
+	err := a.db.QueryRow(`SELECT id, token_hash, user_id, COALESCE(folder_id,''), COALESCE(drop_id,''), COALESCE(submission_id,''), name, size, received
+		FROM uploads WHERE id=?`, id).Scan(&u.ID, &u.TokenHash, &u.UserID, &u.FolderID, &u.DropID, &u.SubmissionID, &u.Name, &u.Size, &u.Received)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !tokenMatches(token, u.TokenHash)) {
+		return nil, errf(404, "upload not found or expired")
+	}
+	return u, err
+}
+
+// PUT /api/uploads/{id}?offset=N — append a chunk. Authenticated by X-Upload-Token,
+// so it works for both owners and anonymous drop uploaders.
+func (a *App) handleChunk(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	unlock := a.lockUpload(id)
+	defer unlock()
+	up, err := a.loadUpload(id, r.Header.Get("X-Upload-Token"))
+	if err != nil {
+		return err
+	}
+	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	if err != nil || offset != up.Received {
+		return &apiError{Code: 409, Msg: "offset mismatch", Data: map[string]any{"received": up.Received}}
+	}
+	remaining := up.Size - up.Received
+	limit := min(remaining, a.settings().ChunkSize)
+
+	// chunks are encrypted on arrival; plaintext never touches the disk
+	fh, err := os.OpenFile(a.tmpPath(up.ID), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer fh.Close()
+	var aead cipher.AEAD
+	if offset == 0 {
+		aead, err = a.newEncryptedFile(fh)
+	} else {
+		aead, err = a.openEncryptedFile(fh)
+	}
+	if err != nil {
+		return err
+	}
+	if err := fh.Truncate(encOffset(offset)); err != nil { // drop anything not acknowledged earlier
+		return err
+	}
+	body := io.LimitReader(r.Body, limit)
+	end, copyErr := encryptStream(fh, aead, offset, offset+limit, up.Size, body)
+	if copyErr != nil {
+		_ = fh.Truncate(encOffset(offset))
+		return errClientGone
+	}
+	if extra, _ := r.Body.Read(make([]byte, 1)); extra > 0 {
+		_ = fh.Truncate(encOffset(offset))
+		return errf(413, "chunk too large")
+	}
+	if end > offset {
+		if _, err := a.db.Exec(`UPDATE uploads SET received=? WHERE id=?`, end, up.ID); err != nil {
+			return err
+		}
+		up.Received = end
+	}
+	if up.Received < up.Size {
+		return writeJSON(w, 200, map[string]any{"received": up.Received, "done": false})
+	}
+	if err := fh.Sync(); err != nil {
+		return err
+	}
+	fh.Close()
+	f, err := a.finalizeUpload(up)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, map[string]any{"received": up.Received, "done": true, "file": f})
+}
+
+// detectMime guesses a type from the extension, falling back to sniffing the
+// first bytes of the (decrypted) content when r is given.
+func detectMime(r io.Reader, name string) string {
+	if m := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); m != "" {
+		return m
+	}
+	if r == nil {
+		return "application/octet-stream"
+	}
+	buf := make([]byte, 512)
+	n, _ := io.ReadFull(r, buf)
+	return http.DetectContentType(buf[:n])
+}
+
+func (a *App) finalizeUpload(up *uploadRow) (*File, error) {
+	var sniff io.Reader
+	if blob, err := a.openBlob(a.tmpPath(up.ID), up.Size); err == nil {
+		defer blob.Close()
+		sniff = blob
+	}
+	mt := detectMime(sniff, up.Name)
+	tx, err := a.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	folder := up.FolderID
+	if folder == "" && up.DropID != "" {
+		// destination folder was removed while uploading; recreate it
+		var sf string
+		_ = tx.QueryRow(`SELECT COALESCE(folder_id,'') FROM submissions WHERE id=?`, up.SubmissionID).Scan(&sf)
+		folder = sf
+		if folder == "" {
+			if folder, err = a.ensureDropFolder(tx, up.DropID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	name, err := uniqueName(tx, up.UserID, folder, up.Name)
+	if err != nil {
+		return nil, err
+	}
+	f := &File{ID: newID(), UserID: up.UserID, FolderID: folder, Name: name, Size: up.Size, Mime: mt,
+		DropID: up.DropID, SubmissionID: up.SubmissionID, CreatedAt: now()}
+	if _, err := tx.Exec(`INSERT INTO files(id, user_id, folder_id, name, size, mime, drop_id, submission_id, created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+		f.ID, f.UserID, nullable(f.FolderID), f.Name, f.Size, f.Mime, nullable(f.DropID), nullable(f.SubmissionID), f.CreatedAt); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM uploads WHERE id=?`, up.ID); err != nil {
+		return nil, err
+	}
+	if up.SubmissionID != "" {
+		if _, err := tx.Exec(`UPDATE submissions SET file_count=file_count+1, total_size=total_size+? WHERE id=?`, up.Size, up.SubmissionID); err != nil {
+			return nil, err
+		}
+	}
+	dst := a.filePath(f.ID)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(a.tmpPath(up.ID), dst); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		_ = os.Rename(dst, a.tmpPath(up.ID))
+		return nil, err
+	}
+	return f, nil
+}
+
+// DELETE /api/uploads/{id} — cancel an in-progress upload.
+func (a *App) handleCancelUpload(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	unlock := a.lockUpload(id)
+	defer unlock()
+	up, err := a.loadUpload(id, r.Header.Get("X-Upload-Token"))
+	if err != nil {
+		return err
+	}
+	if _, err := a.db.Exec(`DELETE FROM uploads WHERE id=?`, up.ID); err != nil {
+		return err
+	}
+	_ = os.Remove(a.tmpPath(up.ID))
+	return writeJSON(w, 200, map[string]any{"ok": true})
+}
