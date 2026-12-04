@@ -1,0 +1,21 @@
+services:
+  tossr:
+    build: .
+    image: tossr:latest
+    container_name: tossr
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - tossr-data:/data
+    environment:
+      TOSSR_TRUST_PROXY: "false"       # "true" behind Caddy / nginx / Traefik / Cloudflare Tunnel
+      # Keep the encryption key OUT of the data volume for real at-rest protection
+      # (generate with: openssl rand -base64 32). Without it, a key is generated in /data/master.key.
+      # TOSSR_ENCRYPTION_KEY: ${TOSSR_ENCRYPTION_KEY}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  tossr-data:
