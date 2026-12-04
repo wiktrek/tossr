@@ -1,0 +1,1754 @@
+// tossr — single-file frontend, no build step.
+
+// ---------------------------------------------------------------- utilities
+
+const ICONS = {
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+  video: '<rect x="2" y="5" width="15" height="14" rx="2"/><path d="m17 10 5-3v10l-5-3"/>',
+  audio: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>',
+  doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+  code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+  download: '<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+  share: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  move: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 13h6M13 10l3 3-3 3"/>',
+  folderUp: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 17v-6M9 14l3-3 3 3"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
+  ban: '<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>',
+  monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  folderPlus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13h6"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  more: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
+  external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+  play: '<path d="m6 4 14 8-14 8z"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/>',
+  hdd: '<path d="M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01"/>',
+};
+
+function icon(name, cls = '') {
+  const t = document.createElement('template');
+  t.innerHTML = `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.file}</svg>`;
+  return t.content.firstChild;
+}
+
+// h('div.cls#id', {attrs}, ...children)
+function h(sel, attrs, ...children) {
+  if (attrs == null || typeof attrs !== 'object' || attrs instanceof Node || Array.isArray(attrs)) {
+    if (attrs != null) children.unshift(attrs);
+    attrs = {};
+  }
+  const [, tag = 'div', rest = ''] = sel.match(/^([a-z0-9-]*)(.*)$/i);
+  const el = document.createElement(tag || 'div');
+  for (const m of rest.matchAll(/([.#])([^.#]+)/g)) {
+    if (m[1] === '.') el.classList.add(m[2]); else el.id = m[2];
+  }
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'class') el.className += ' ' + v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k === 'value') el.value = v;
+    else if (k === 'checked') el.checked = !!v;
+    else if (k === 'html') el.innerHTML = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  append(el, children);
+  return el;
+}
+
+function append(el, children) {
+  for (const c of children.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+// like el.replaceChildren but skips null/false and flattens arrays
+function replace(el, ...children) {
+  el.replaceChildren();
+  return append(el, children);
+}
+
+const $ = (s, el = document) => el.querySelector(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function fmtSize(n) {
+  if (n == null) return '';
+  if (n < 1024) return `${n} B`;
+  const u = ['KB', 'MB', 'GB', 'TB'];
+  let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return `${n >= 100 ? Math.round(n) : n.toFixed(1).replace(/\.0$/, '')} ${u[i]}`;
+}
+
+function fmtDate(ts, withTime = true) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  const opts = { year: 'numeric', month: 'short', day: 'numeric' };
+  if (withTime) Object.assign(opts, { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString(undefined, opts);
+}
+
+function timeAgo(ts) {
+  const s = Math.floor(Date.now() / 1000 - ts);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)} d ago`;
+  return fmtDate(ts, false);
+}
+
+function timeLeft(ts) {
+  const s = ts - Math.floor(Date.now() / 1000);
+  if (s <= 0) return 'expired';
+  if (s < 3600) return `${Math.ceil(s / 60)} min left`;
+  if (s < 86400) return `${Math.ceil(s / 3600)} h left`;
+  return `${Math.ceil(s / 86400)} days left`;
+}
+
+function fileKind(name, mime = '') {
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  if (mime.startsWith('image/') || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'heic', 'svg', 'bmp'].includes(ext)) return 'image';
+  if (mime.startsWith('video/') || ['mp4', 'mov', 'mkv', 'webm', 'avi'].includes(ext)) return 'video';
+  if (mime.startsWith('audio/') || ['mp3', 'wav', 'flac', 'ogg', 'm4a', 'opus'].includes(ext)) return 'audio';
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'xz', 'bz2', 'zst'].includes(ext)) return 'archive';
+  if (['pdf', 'doc', 'docx', 'odt', 'txt', 'md', 'rtf', 'xls', 'xlsx', 'ods', 'csv', 'ppt', 'pptx', 'odp', 'epub'].includes(ext)) return 'doc';
+  if (['js', 'ts', 'go', 'py', 'rs', 'c', 'h', 'cpp', 'java', 'json', 'yml', 'yaml', 'toml', 'html', 'css', 'sh', 'sql', 'xml'].includes(ext)) return 'code';
+  return 'file';
+}
+
+function fileIcon(name, mime) {
+  const k = fileKind(name, mime);
+  return h(`span.ficon.${k}`, icon(k));
+}
+
+function previewKind(f) {
+  const m = f.mime || '';
+  if (m === 'image/svg+xml') return null;
+  if (m.startsWith('image/')) return 'image';
+  if (m.startsWith('video/')) return 'video';
+  if (m.startsWith('audio/')) return 'audio';
+  if (m === 'application/pdf') return 'pdf';
+  if (m.startsWith('text/') || m === 'application/json' || fileKind(f.name) === 'code') return 'text';
+  return null;
+}
+
+// ---------------------------------------------------------------- API
+
+class ApiError extends Error {
+  constructor(msg, status, data) { super(msg); this.status = status; this.data = data || {}; }
+}
+
+async function api(method, path, body, headers = {}) {
+  const opts = { method, headers: { 'X-Tossr': '1', ...headers }, credentials: 'same-origin' };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch {
+    throw new ApiError('Network error — is the server reachable?', 0);
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok) {
+    if (res.status === 401 && path.startsWith('/api/') && !path.startsWith('/api/p/') && path !== '/api/login' && state.user) {
+      state.user = null;
+      navigate('/login');
+    }
+    if (res.status === 403 && data && data.must_change_password && state.user) {
+      state.user.must_change_password = true;
+      navigate('/change-password', true);
+    }
+    throw new ApiError((data && data.error) || `Request failed (${res.status})`, res.status, data);
+  }
+  return data;
+}
+
+// ---------------------------------------------------------------- toasts, menus, dialogs
+
+function toast(msg, kind = '') {
+  const t = h(`div.toast${kind ? '.' + kind : ''}`, kind === 'error' ? icon('x') : icon('check'), msg);
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), kind === 'error' ? 5000 : 2600);
+}
+
+function fail(e) { toast(e.message || String(e), 'error'); }
+
+async function copyText(text, what = 'Link') {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = h('textarea', { style: { position: 'fixed', opacity: 0 } }, text);
+    document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove();
+  }
+  toast(`${what} copied`);
+}
+
+let openMenuEl = null;
+function closeMenu() {
+  if (openMenuEl) { openMenuEl.remove(); openMenuEl = null; }
+  document.querySelectorAll('.btn.open').forEach((b) => b.classList.remove('open'));
+}
+document.addEventListener('click', closeMenu);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+window.addEventListener('resize', closeMenu);
+window.addEventListener('scroll', closeMenu, true);
+
+function showMenu(anchor, items) {
+  closeMenu();
+  const m = h('div.menu', { role: 'menu' });
+  for (const it of items) {
+    if (!it) continue;
+    if (it === '-') { m.append(h('hr')); continue; }
+    m.append(h(`button${it.danger ? '.danger' : ''}`, {
+      onclick: (e) => { e.stopPropagation(); closeMenu(); it.action(); },
+    }, icon(it.icon), it.label));
+  }
+  document.body.append(m);
+  const r = anchor.getBoundingClientRect();
+  const mw = m.offsetWidth, mh = m.offsetHeight;
+  let left = r.right - mw, top = r.bottom + 4;
+  if (left < 8) left = 8;
+  if (top + mh > innerHeight - 8) top = Math.max(8, r.top - mh - 4);
+  m.style.left = left + 'px'; m.style.top = top + 'px';
+  anchor.classList.add('open');
+  openMenuEl = m;
+}
+
+function menuButton(items) {
+  return h('button.btn.ghost.icon.sm', {
+    title: 'More', 'aria-label': 'More actions',
+    onclick: (e) => { e.stopPropagation(); const b = e.currentTarget; openMenuEl && b.classList.contains('open') ? closeMenu() : showMenu(b, items()); },
+  }, icon('more'));
+}
+
+// modal({title, body, actions: [{label, primary, danger, onClick -> (return false to keep open)}], wide})
+function modal({ title, body, actions = [], cls = '', onClose }) {
+  const dlg = h(`dialog.modal${cls ? '.' + cls : ''}`);
+  const close = () => { dlg.close(); };
+  const foot = actions.length ? h('div.modal-foot', actions.map((a) => {
+    const b = h(`button.btn${a.primary ? '.primary' : ''}${a.danger ? '.danger.solid' : ''}`, { type: a.submit ? 'submit' : 'button' }, a.label);
+    b.addEventListener('click', async (e) => {
+      if (a.submit) return; // handled by form submit
+      e.preventDefault();
+      await runAction(a, b);
+    });
+    return b;
+  })) : null;
+  async function runAction(a, b) {
+    if (!a.onClick) return close();
+    b.disabled = true;
+    try {
+      const r = await a.onClick();
+      if (r !== false) close();
+    } catch (err) { fail(err); } finally { b.disabled = false; }
+  }
+  const form = h('form', { method: 'dialog' },
+    h('div.modal-head', h('h2', title), h('button.btn.ghost.icon.sm', { type: 'button', onclick: close, 'aria-label': 'Close' }, icon('x'))),
+    h('div.modal-body', body),
+    foot);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const a = actions.find((x) => x.submit);
+    if (a) runAction(a, foot.querySelector('button[type=submit]'));
+  });
+  dlg.append(form);
+  dlg.addEventListener('close', () => { dlg.remove(); onClose && onClose(); });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+  document.body.append(dlg);
+  dlg.showModal();
+  const first = dlg.querySelector('input:not([type=checkbox]):not([readonly]), textarea');
+  if (first) { first.focus(); if (first.select && first.dataset.select !== 'no') first.select(); }
+  return { dlg, close };
+}
+
+function confirmDialog(title, text, { danger = true, label = 'Delete' } = {}) {
+  return new Promise((resolve) => {
+    let ok = false;
+    modal({
+      title, body: h('p.muted', text),
+      actions: [{ label: 'Cancel' }, { label, danger, primary: !danger, onClick: () => { ok = true; } }],
+      onClose: () => resolve(ok),
+    });
+  });
+}
+
+function inputDialog(title, label, value = '', { action = 'Save', placeholder = '' } = {}) {
+  return new Promise((resolve) => {
+    let result = null;
+    const inp = h('input.input', { value, placeholder, required: true });
+    modal({
+      title, body: h('label.field', h('span', label), inp),
+      actions: [{ label: 'Cancel' }, { label: action, primary: true, submit: true, onClick: () => { result = inp.value.trim(); if (!result) return false; } }],
+      onClose: () => resolve(result),
+    });
+    // pre-select name without extension
+    const dot = value.lastIndexOf('.');
+    if (dot > 0) inp.setSelectionRange(0, dot);
+  });
+}
+
+function field(label, input) {
+  return h('label.field', h('span', label), input);
+}
+
+function checkbox(label, checked, name) {
+  return h('label.check', h('input', { type: 'checkbox', checked, name }), h('span', label));
+}
+
+// size input: number + unit; returns element with .getBytes()
+function sizeInput(bytes, placeholder = 'No limit') {
+  let unit = 'MB', val = '';
+  if (bytes > 0) {
+    if (bytes % (1 << 30) === 0) { unit = 'GB'; val = bytes / (1 << 30); } else { unit = 'MB'; val = Math.round((bytes / (1 << 20)) * 100) / 100; }
+  }
+  const num = h('input.input', { type: 'number', min: '0', step: 'any', value: val, placeholder });
+  const sel = h('select.input', ['MB', 'GB'].map((u) => h('option', { value: u, selected: u === unit }, u)));
+  const el = h('div.inline-group', num, sel);
+  el.getBytes = () => {
+    const n = parseFloat(num.value);
+    if (!n || n <= 0) return 0;
+    return Math.round(n * (sel.value === 'GB' ? 1 << 30 : 1 << 20));
+  };
+  return el;
+}
+
+function linkBox(url) {
+  return h('div.linkbox',
+    h('input.input', { value: url, readonly: true, onclick: (e) => e.target.select(), 'data-select': 'no' }),
+    h('button.btn', { type: 'button', onclick: () => copyText(url) }, icon('copy'), 'Copy'));
+}
+
+const baseURL = () => state.baseURL || location.origin;
+
+// ---------------------------------------------------------------- chunked uploader
+
+function putChunk(url, token, blob, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', url);
+    x.setRequestHeader('X-Tossr', '1');
+    x.setRequestHeader('X-Upload-Token', token);
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = (e) => onProgress(e.loaded);
+    x.onload = () => {
+      let data = {};
+      try { data = JSON.parse(x.responseText); } catch { /* empty */ }
+      if (x.status >= 200 && x.status < 300) resolve(data);
+      else reject(new ApiError(data.error || `Upload failed (${x.status})`, x.status, data));
+    };
+    x.onerror = () => reject(new ApiError('Network error', 0));
+    x.onabort = () => reject(new ApiError('Cancelled', -1));
+    x.send(blob);
+  });
+}
+
+// Uploads one File to an upload slot. Resumes after errors using the server's offset.
+async function uploadToSlot(slot, file, chunkSize, onProgress, isCancelled) {
+  let offset = 0, failures = 0;
+  for (;;) {
+    if (isCancelled()) throw new ApiError('Cancelled', -1);
+    const blob = file.slice(offset, Math.min(offset + chunkSize, file.size));
+    try {
+      const res = await putChunk(`/api/uploads/${slot.id}?offset=${offset}`, slot.token, blob, (n) => onProgress(offset + n));
+      failures = 0;
+      offset = res.received;
+      onProgress(offset);
+      if (res.done) return res.file;
+    } catch (e) {
+      if (e.status === 409 && e.data.received != null) { offset = e.data.received; continue; }
+      if (e.status === -1 || (e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429)) throw e;
+      if (++failures > 6) throw e;
+      await sleep(Math.min(15000, 800 * 2 ** failures));
+    }
+  }
+}
+
+// run async tasks with a concurrency limit
+async function pool(items, limit, fn) {
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) { const idx = i++; await fn(items[idx], idx); }
+  });
+  await Promise.all(workers);
+}
+
+// Collect files from a drop event, including folders (with relative paths).
+async function filesFromDrop(dt) {
+  const out = [];
+  const entries = [...dt.items].map((it) => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  if (!entries.length) return [...dt.files].map((f) => ({ file: f, path: '' }));
+  const readAll = (reader) => new Promise((res, rej) => {
+    const all = [];
+    const next = () => reader.readEntries((batch) => { if (!batch.length) res(all); else { all.push(...batch); next(); } }, rej);
+    next();
+  });
+  async function walk(entry, prefix) {
+    if (entry.isFile) {
+      const file = await new Promise((res, rej) => entry.file(res, rej));
+      out.push({ file, path: prefix ? `${prefix}/${file.name}` : '' });
+    } else if (entry.isDirectory) {
+      const kids = await readAll(entry.createReader());
+      for (const k of kids) await walk(k, prefix ? `${prefix}/${entry.name}` : entry.name);
+    }
+  }
+  for (const e of entries) await walk(e, '');
+  return out;
+}
+
+// ---------- owner upload manager (floating panel)
+
+const uploads = {
+  items: [], panel: null, collapsed: false,
+  onFileDone: null,
+
+  async add(entries, folderId) {
+    if (!entries.length) return;
+    const items = entries.map(({ file, path }) => ({ file, path, name: path || file.name, loaded: 0, status: 'queued', cancelled: false }));
+    this.items.push(...items);
+    this.render();
+    // init in batches so huge folder drops don't hit request limits
+    for (let i = 0; i < items.length; i += 500) {
+      const batch = items.slice(i, i + 500);
+      try {
+        const res = await api('POST', '/api/uploads', {
+          folder_id: folderId || '',
+          files: batch.map((it) => ({ name: it.file.name, size: it.file.size, path: it.path })),
+        });
+        batch.forEach((it, j) => { it.slot = res.uploads[j]; it.chunk = res.chunk_size; });
+      } catch (e) {
+        batch.forEach((it) => { it.status = 'error'; it.error = e.message; });
+        fail(e);
+      }
+    }
+    this.render();
+    await pool(items.filter((it) => it.slot), state.parallelUploads, (it) => this.run(it));
+  },
+
+  async run(it) {
+    if (it.cancelled) return;
+    it.status = 'uploading';
+    this.render();
+    try {
+      await uploadToSlot(it.slot, it.file, it.chunk, (n) => { it.loaded = n; this.renderItem(it); }, () => it.cancelled);
+      it.status = 'done';
+      it.loaded = it.file.size;
+      this.onFileDone && this.onFileDone();
+    } catch (e) {
+      if (it.cancelled) return;
+      it.status = 'error'; it.error = e.message;
+    }
+    this.render();
+  },
+
+  cancel(it) {
+    it.cancelled = true;
+    if (it.slot && it.status !== 'done') {
+      api('DELETE', `/api/uploads/${it.slot.id}`, undefined, { 'X-Upload-Token': it.slot.token }).catch(() => {});
+    }
+    it.status = 'cancelled';
+    this.render();
+  },
+
+  render() {
+    if (!this.items.length) { this.panel && this.panel.remove(); this.panel = null; return; }
+    const active = this.items.filter((i) => i.status === 'uploading' || i.status === 'queued').length;
+    const done = this.items.filter((i) => i.status === 'done').length;
+    const head = h('div.upanel-head',
+      h('span.grow', active ? `Uploading ${active} file${active > 1 ? 's' : ''}…` : `${done} upload${done !== 1 ? 's' : ''} complete`),
+      h('button.btn.ghost.icon.sm', { onclick: () => { this.collapsed = !this.collapsed; this.render(); }, title: 'Collapse' }, icon('chevron')),
+      active ? null : h('button.btn.ghost.icon.sm', { onclick: () => { this.items = []; this.render(); }, title: 'Close' }, icon('x')));
+    const list = h('div.upanel-list', this.items.map((it) => {
+      it.el = h('div.uitem');
+      this.renderItem(it);
+      return it.el;
+    }));
+    const p = h(`div.upanel${this.collapsed ? '.collapsed' : ''}`, head, list);
+    if (this.panel) this.panel.replaceWith(p); else document.body.append(p);
+    this.panel = p;
+  },
+
+  renderItem(it) {
+    if (!it.el) return;
+    const pct = it.file.size ? Math.round((it.loaded / it.file.size) * 100) : (it.status === 'done' ? 100 : 0);
+    const st = { queued: 'Waiting', uploading: `${pct}%`, done: 'Done', error: it.error || 'Failed', cancelled: 'Cancelled' }[it.status];
+    it.el.className = `uitem ${it.status}`;
+    replace(it.el, 
+      h('div.top', h('span.grow.ellipsis', { title: it.name }, it.name), h('span.st', st),
+        (it.status === 'uploading' || it.status === 'queued') ? h('button.btn.ghost.icon.sm', { onclick: () => this.cancel(it), title: 'Cancel' }, icon('x')) : null),
+      h('div.bar', h('div', { style: { width: `${it.status === 'done' ? 100 : pct}%` } })));
+  },
+};
+
+window.addEventListener('beforeunload', (e) => {
+  if (uploads.items.some((i) => i.status === 'uploading' || i.status === 'queued') || state.publicUploading) {
+    e.preventDefault(); e.returnValue = '';
+  }
+});
+
+// ---------------------------------------------------------------- router & state
+
+const state = { user: null, setupNeeded: false, signup: false, baseURL: '', chunkSize: 8 << 20, parallelUploads: 3, version: '' };
+const app = $('#app');
+
+async function loadStatus() {
+  const s = await api('GET', '/api/status');
+  state.user = s.user; state.setupNeeded = s.setup_needed; state.signup = s.signup;
+  state.baseURL = s.base_url; state.chunkSize = s.chunk_size; state.parallelUploads = s.parallel_uploads || 3; state.version = s.version;
+}
+
+async function refreshUsage() {
+  try { await loadStatus(); renderUsage(); } catch { /* ignore */ }
+}
+
+function navigate(path, replace = false) {
+  if (replace) history.replaceState({}, '', path); else history.pushState({}, '', path);
+  route();
+}
+
+window.addEventListener('popstate', () => route());
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-link]');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  navigate(a.getAttribute('href'));
+});
+
+const routes = [
+  [/^\/d\/([^/]+)\/?$/, (m) => publicDropPage(decodeURIComponent(m[1])), 'public'],
+  [/^\/s\/([^/]+)\/?$/, (m) => publicSharePage(decodeURIComponent(m[1])), 'public'],
+  [/^\/login$/, () => authPage('login'), 'auth'],
+  [/^\/signup$/, () => authPage('signup'), 'auth'],
+  [/^\/setup$/, () => authPage('setup'), 'auth'],
+  [/^\/change-password$/, () => forcedPasswordPage(), 'pending'],
+  [/^\/$/, () => filesPage(''), 'app'],
+  [/^\/folder\/([^/]+)$/, (m) => filesPage(m[1]), 'app'],
+  [/^\/drops$/, () => dropsPage(), 'app'],
+  [/^\/drops\/([^/]+)$/, (m) => dropDetailPage(m[1]), 'app'],
+  [/^\/shares$/, () => sharesPage(), 'app'],
+  [/^\/settings$/, () => settingsPage(), 'app'],
+  [/^\/admin(?:\/(settings))?$/, (m) => adminPage(m[1] || 'users'), 'app'],
+];
+
+let routeSeq = 0;
+async function route() {
+  closeMenu();
+  currentFolder = null;
+  const seq = ++routeSeq;
+  const path = location.pathname;
+  const match = routes.find(([re]) => re.test(path));
+  if (!match) return navigate('/', true);
+  const [re, fn, kind] = match;
+  if (kind === 'public') { document.title = 'tossr'; return fn(path.match(re)); }
+  if (state.setupNeeded && path !== '/setup') return navigate('/setup', true);
+  if (kind === 'auth') {
+    if (state.user) return navigate('/', true);
+    return fn(path.match(re));
+  }
+  if (!state.user) return navigate('/login', true);
+  if (state.user.must_change_password && kind !== 'pending') return navigate('/change-password', true);
+  if (kind === 'pending') return state.user.must_change_password ? fn() : navigate('/', true);
+  ensureShell();
+  setActiveNav(path);
+  state.routeSeq = seq;
+  try { await fn(path.match(re)); } catch (e) { if (seq === routeSeq) { fail(e); } }
+}
+
+const isCurrent = (seq) => seq === routeSeq;
+
+// permission check for the logged-in user (admins can do everything)
+const can = (p) => !!state.user && (state.user.is_admin || !!(state.user.perms && state.user.perms[p]));
+const displayName = (u) => (u.display_name || u.username);
+const initial = (u) => displayName(u).trim()[0] || '?';
+
+// ---------------------------------------------------------------- shell
+
+let shell = null;
+function ensureShell() {
+  if (shell && app.contains(shell.root)) return shell;
+  const u = state.user;
+  const navItem = (href, ic, label) => h('a', { href, 'data-link': true, 'data-nav': href }, icon(ic), h('span', label));
+  const usage = h('div.usage');
+  const main = h('main.main');
+  const root = h('div.shell',
+    h('aside.sidebar',
+      h('a.brand', { href: '/', 'data-link': true }, h('img', { src: '/favicon.svg', alt: '' }), h('span', 'tossr')),
+      h('nav.nav',
+        navItem('/', 'folder', 'Files'),
+        navItem('/drops', 'inbox', 'Drops'),
+        navItem('/shares', 'share', 'Shared links'),
+        u.is_admin ? navItem('/admin', 'shield', 'Administration') : null,
+        navItem('/settings', 'settings', 'Settings')),
+      h('div.spacer'),
+      usage,
+      h('div.userbox',
+        h('span.avatar', initial(u)),
+        h('div.grow.who', h('div.ellipsis', { style: { fontWeight: 600 } }, displayName(u)), h('div.small.faint', u.is_admin ? 'Admin' : 'Member')),
+        h('button.btn.ghost.icon.sm', { title: 'Log out', onclick: logout }, icon('logout')))),
+    main);
+  replace(app, root);
+  shell = { root, main, usage };
+  renderUsage();
+  return shell;
+}
+
+function renderUsage() {
+  if (!shell || !state.user) return;
+  const { used, quota } = state.user;
+  const pct = quota ? Math.min(100, (used / quota) * 100) : 0;
+  replace(shell.usage, 
+    h('div.row', icon('hdd'), h('span', 'Storage')),
+    quota ? h(`div.meter${pct > 95 ? '.danger' : pct > 80 ? '.warn' : ''}`, h('div', { style: { width: pct + '%' } })) : null,
+    h('div', quota ? `${fmtSize(used)} of ${fmtSize(quota)}` : `${fmtSize(used)} used`));
+}
+
+function setActiveNav(path) {
+  shell.root.querySelectorAll('[data-nav]').forEach((a) => {
+    const n = a.dataset.nav;
+    a.classList.toggle('active', n === '/' ? (path === '/' || path.startsWith('/folder/')) : path.startsWith(n));
+  });
+}
+
+function setMain(...children) {
+  replace(shell.main, ...children.flat());
+}
+
+async function logout() {
+  await api('POST', '/api/logout').catch(() => {});
+  state.user = null; shell = null;
+  navigate('/login');
+}
+
+// ---------------------------------------------------------------- auth pages
+
+function authPage(mode) {
+  document.title = 'tossr';
+  const titles = { login: 'Log in to your storage', signup: 'Create an account', setup: 'Welcome! Create the admin account' };
+  const user = h('input.input', { name: 'username', autocomplete: 'username', required: true });
+  const dname = h('input.input', { name: 'display_name', autocomplete: 'name', placeholder: 'Optional' });
+  const email = h('input.input', { type: 'email', name: 'email', autocomplete: 'email', placeholder: 'Optional' });
+  const pass = h('input.input', { type: 'password', name: 'password', autocomplete: mode === 'login' ? 'current-password' : 'new-password', required: true });
+  const err = h('div.error-box.hidden');
+  const btn = h('button.btn.primary.block.lg', { type: 'submit' }, mode === 'login' ? 'Log in' : 'Create account');
+  const form = h('form.stack',
+    field(mode === 'login' ? 'Username or email' : 'Username', user),
+    mode !== 'login' ? field('Display name', dname) : null,
+    mode !== 'login' ? field('Email', email) : null,
+    field('Password', pass),
+    err, btn);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    btn.disabled = true; err.classList.add('hidden');
+    try {
+      await api('POST', `/api/${mode}`, { username: user.value, password: pass.value, display_name: dname.value, email: email.value });
+      await loadStatus();
+      shell = null;
+      navigate('/', true);
+    } catch (ex) {
+      err.textContent = ex.message; err.classList.remove('hidden');
+    } finally { btn.disabled = false; }
+  });
+  replace(app, h('div.auth', h('div.card',
+    h('div.brand', h('img', { src: '/favicon.svg', alt: '' }), 'tossr'),
+    h('p.muted', { style: { textAlign: 'center', marginBottom: '22px' } }, titles[mode]),
+    form,
+    mode === 'login' && state.signup ? h('p.small.muted', { style: { textAlign: 'center', marginTop: '16px' } }, 'No account? ', h('a', { href: '/signup', 'data-link': true }, 'Sign up')) : null,
+    mode === 'signup' ? h('p.small.muted', { style: { textAlign: 'center', marginTop: '16px' } }, 'Have an account? ', h('a', { href: '/login', 'data-link': true }, 'Log in')) : null)));
+  user.focus();
+}
+
+// ---------------------------------------------------------------- files page
+
+let dragDepth = 0;
+let currentFolder = null; // id of folder being shown in files page ('' = root), null if not on files page
+const overlay = h('div.drop-overlay', h('div', icon('upload'), 'Drop to upload'));
+document.body.append(overlay);
+
+document.addEventListener('dragenter', (e) => {
+  if (currentFolder === null || !can('upload') || !e.dataTransfer.types.includes('Files')) return;
+  dragDepth++; overlay.classList.add('on');
+});
+document.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; overlay.classList.remove('on'); } });
+document.addEventListener('dragover', (e) => { if (currentFolder !== null && e.dataTransfer.types.includes('Files')) e.preventDefault(); });
+document.addEventListener('drop', async (e) => {
+  dragDepth = 0; overlay.classList.remove('on');
+  if (currentFolder === null) return;
+  e.preventDefault();
+  if (!can('upload')) return;
+  const files = await filesFromDrop(e.dataTransfer);
+  uploads.add(files, currentFolder);
+});
+
+function pickFiles({ directory = false, multiple = true, accept = '' } = {}) {
+  return new Promise((resolve) => {
+    const inp = h('input', { type: 'file', multiple, accept: accept || null, style: { display: 'none' } });
+    if (directory) inp.webkitdirectory = true;
+    inp.addEventListener('change', () => { resolve([...inp.files]); inp.remove(); });
+    document.body.append(inp);
+    inp.click();
+  });
+}
+
+async function filesPage(folderId) {
+  const seq = routeSeq;
+  currentFolder = null;
+  const data = await api('GET', `/api/folders/${folderId || 'root'}`);
+  if (!isCurrent(seq)) return;
+  currentFolder = folderId;
+  const title = data.path.length ? data.path[data.path.length - 1].name : 'Files';
+  document.title = `${title} · tossr`;
+
+  const reload = () => { if (location.pathname === (folderId ? `/folder/${folderId}` : '/')) route(); };
+  let reloadTimer = null;
+  uploads.onFileDone = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(() => { reload(); refreshUsage(); }, 400); };
+
+  const crumbs = h('div.crumbs',
+    data.path.length ? h('a', { href: '/', 'data-link': true }, 'Files') : h('span.cur', 'Files'),
+    data.path.map((f, i) => [h('span.sep', '/'), i === data.path.length - 1 ? h('span.cur', f.name) : h('a', { href: `/folder/${f.id}`, 'data-link': true }, f.name)]));
+
+  const searchInp = h('input.input', { type: 'search', placeholder: 'Search files', 'aria-label': 'Search' });
+  let searchTimer;
+  searchInp.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(async () => {
+      const q = searchInp.value.trim();
+      if (!q) return replace(listWrap, renderListing(data.folders, data.files, reload));
+      const r = await api('GET', `/api/search?q=${encodeURIComponent(q)}`).catch(fail);
+      if (r) replace(listWrap, renderListing(r.folders, r.files, reload, true));
+    }, 220);
+  });
+
+  const uploadBtn = h('button.btn.primary', { onclick: async () => { const f = await pickFiles(); uploads.add(f.map((file) => ({ file, path: '' })), folderId); } }, icon('upload'), 'Upload');
+  const head = h('div.page-head',
+    h('div.grow', crumbs),
+    h('div.search', icon('search'), searchInp),
+    h('button.btn', { onclick: () => newFolder(folderId, reload) }, icon('folderPlus'), h('span.hide-sm', 'New folder')),
+    !can('upload') ? null : h('button.btn.icon', {
+      title: 'Upload a folder',
+      onclick: async () => {
+        const f = await pickFiles({ directory: true });
+        uploads.add(f.map((file) => ({ file, path: file.webkitRelativePath || '' })), folderId);
+      },
+    }, icon('folderUp')),
+    can('upload') ? uploadBtn : null);
+
+  const listWrap = h('div', renderListing(data.folders, data.files, reload));
+  setMain(head, listWrap);
+}
+
+function renderListing(folders, files, reload, isSearch = false) {
+  if (!folders.length && !files.length) {
+    return h('div.card', h('div.empty',
+      h('div.big', icon(isSearch ? 'search' : 'upload')),
+      h('h2', isSearch ? 'Nothing found' : 'This folder is empty'),
+      h('p', isSearch ? 'Try a different search.' : can('upload') ? 'Drag files or folders anywhere on this page, or use the Upload button.' : 'Nothing here yet.')));
+  }
+  const rows = [];
+  for (const f of folders) {
+    rows.push(h('tr.clickable', { onclick: () => navigate(`/folder/${f.id}`) },
+      h('td', h('div.fname', h('span.ficon.folder', icon('folder')), h('span.label', f.name))),
+      h('td.num.hide-sm', '—'),
+      h('td.num.hide-sm', fmtDate(f.created_at, false)),
+      h('td.actions', h('div.row', { style: { justifyContent: 'flex-end', gap: '2px' } },
+        can('share') ? h('button.btn.ghost.icon.sm', { title: 'Share', onclick: (e) => { e.stopPropagation(); shareDialog({ folder: f }); } }, icon('share')) : null,
+        menuButton(() => [
+          can('share') ? { icon: 'share', label: 'Share link', action: () => shareDialog({ folder: f }) } : null,
+          { icon: 'download', label: 'Download as zip', action: () => { location.href = `/api/folders/${f.id}/zip`; } },
+          '-',
+          { icon: 'edit', label: 'Rename', action: () => renameItem('folders', f, reload) },
+          { icon: 'move', label: 'Move', action: () => moveItem('folders', f, reload) },
+          '-',
+          { icon: 'trash', label: 'Delete', danger: true, action: () => deleteItem('folders', f, reload) },
+        ])))));
+  }
+  for (const f of files) {
+    rows.push(h('tr.clickable', { onclick: () => previewDialog(f, `/api/files/${f.id}/download`) },
+      h('td', h('div.fname', fileIcon(f.name, f.mime), h('span.label', { title: f.name }, f.name),
+        f.drop_id ? h('span.badge.accent', { title: 'Received through a drop' }, icon('inbox'), 'drop') : null)),
+      h('td.num.hide-sm', fmtSize(f.size)),
+      h('td.num.hide-sm', fmtDate(f.created_at, false)),
+      h('td.actions', h('div.row', { style: { justifyContent: 'flex-end', gap: '2px' } },
+        h('a.btn.ghost.icon.sm', { title: 'Download', href: `/api/files/${f.id}/download`, onclick: (e) => e.stopPropagation() }, icon('download')),
+        can('share') ? h('button.btn.ghost.icon.sm', { title: 'Share', onclick: (e) => { e.stopPropagation(); shareDialog({ file: f }); } }, icon('share')) : null,
+        menuButton(() => [
+          { icon: 'eye', label: 'Open', action: () => previewDialog(f, `/api/files/${f.id}/download`) },
+          { icon: 'download', label: 'Download', action: () => { location.href = `/api/files/${f.id}/download`; } },
+          can('share') ? { icon: 'share', label: 'Share link', action: () => shareDialog({ file: f }) } : null,
+          '-',
+          isSearch && f.folder_id ? { icon: 'folder', label: 'Show in folder', action: () => navigate(`/folder/${f.folder_id}`) } : null,
+          { icon: 'edit', label: 'Rename', action: () => renameItem('files', f, reload) },
+          { icon: 'move', label: 'Move', action: () => moveItem('files', f, reload) },
+          '-',
+          { icon: 'trash', label: 'Delete', danger: true, action: () => deleteItem('files', f, reload) },
+        ])))));
+  }
+  return h('div.card', h('table.table',
+    h('thead', h('tr', h('th', 'Name'), h('th.num.hide-sm', 'Size'), h('th.num.hide-sm', 'Added'), h('th'))),
+    h('tbody', rows)));
+}
+
+async function newFolder(parentId, reload) {
+  const name = await inputDialog('New folder', 'Name', '', { action: 'Create' });
+  if (!name) return;
+  try { await api('POST', '/api/folders', { parent_id: parentId || '', name }); reload(); } catch (e) { fail(e); }
+}
+
+async function renameItem(kind, item, reload) {
+  const name = await inputDialog('Rename', 'New name', item.name);
+  if (!name || name === item.name) return;
+  try { await api('PATCH', `/api/${kind}/${item.id}`, { name }); reload(); } catch (e) { fail(e); }
+}
+
+async function deleteItem(kind, item, reload) {
+  const what = kind === 'folders' ? 'this folder and everything inside it' : 'this file';
+  if (!(await confirmDialog(`Delete “${item.name}”?`, `This permanently deletes ${what}. Share links to it will stop working.`))) return;
+  try { await api('DELETE', `/api/${kind}/${item.id}`); toast('Deleted'); reload(); refreshUsage(); } catch (e) { fail(e); }
+}
+
+// folder picker; resolves to folder id ('' = root) or null
+async function pickFolder(title, { exclude = null, current = '', action = 'Move here' } = {}) {
+  const tree = await api('GET', '/api/tree');
+  const children = {};
+  for (const f of tree) (children[f.parent_id] ||= []).push(f);
+  let selected = current;
+  const list = h('div', { style: { maxHeight: '50vh', overflow: 'auto', margin: '0 -6px' } });
+  const rowFor = (id, name, depth) => h('button.btn.ghost.block', {
+    type: 'button', 'data-id': id,
+    style: { justifyContent: 'flex-start', paddingLeft: `${10 + depth * 18}px`, fontWeight: 500 },
+    onclick: (e) => { selected = id; list.querySelectorAll('button').forEach((b) => b.classList.toggle('primary', b === e.currentTarget)); },
+  }, icon(id ? 'folder' : 'hdd'), name);
+  const walk = (pid, depth) => {
+    for (const f of children[pid] || []) {
+      if (f.id === exclude) continue;
+      list.append(rowFor(f.id, f.name, depth));
+      walk(f.id, depth + 1);
+    }
+  };
+  list.append(rowFor('', 'Files (root)', 0));
+  walk('', 1);
+  list.querySelector(`[data-id="${CSS.escape(current)}"]`)?.classList.add('primary');
+  return new Promise((resolve) => {
+    let result = null;
+    modal({ title, body: list, actions: [{ label: 'Cancel' }, { label: action, primary: true, onClick: () => { result = selected; } }], onClose: () => resolve(result) });
+  });
+}
+
+async function moveItem(kind, item, reload) {
+  const dest = await pickFolder(`Move “${item.name}”`, { exclude: kind === 'folders' ? item.id : null, current: kind === 'folders' ? item.parent_id : item.folder_id });
+  if (dest === null) return;
+  try { await api('PATCH', `/api/${kind}/${item.id}`, { folder_id: dest }); toast('Moved'); reload(); } catch (e) { fail(e); }
+}
+
+// ---------- preview
+
+function previewDialog(f, url) {
+  const kind = previewKind(f);
+  const inline = url + (url.includes('?') ? '&' : '?') + 'inline=1';
+  let content;
+  if (kind === 'image') content = h('img', { src: inline, alt: f.name });
+  else if (kind === 'video') content = h('video', { src: inline, controls: true, autoplay: true });
+  else if (kind === 'audio') content = h('audio', { src: inline, controls: true, autoplay: true, style: { width: '90%', margin: '40px 0' } });
+  else if (kind === 'pdf') content = h('iframe', { src: inline, title: f.name });
+  else if (kind === 'text') {
+    content = h('pre', 'Loading…');
+    fetch(inline, { headers: { Range: 'bytes=0-262143' } }).then((r) => r.text()).then((t) => { content.textContent = t + (f.size > 262144 ? '\n\n… (truncated, download to see the whole file)' : ''); }).catch(() => { content.textContent = 'Could not load preview.'; });
+  } else {
+    content = h('div.empty', h('div.big', fileIcon(f.name, f.mime).firstChild), h('h2', 'No preview available'), h('p', `${fmtSize(f.size)} · ${f.mime}`));
+  }
+  modal({
+    title: f.name, cls: kind ? 'preview' : '',
+    body: [h('div.preview-box', content), h('div.row.small.muted', h('span.grow', `${fmtSize(f.size)} · added ${fmtDate(f.created_at)}`))],
+    actions: [{ label: 'Close' }, { label: 'Download', primary: true, onClick: () => { location.href = url; } }],
+  });
+}
+
+// ---------- shares
+
+const EXPIRY_OPTS = [['0', 'Never expires'], ['3600', '1 hour'], ['86400', '1 day'], ['604800', '7 days'], ['2592000', '30 days']];
+
+function shareMeta(s) {
+  const parts = [];
+  if (s.has_password) parts.push('password');
+  if (s.expires_at) parts.push(timeLeft(s.expires_at));
+  parts.push(s.max_downloads ? `${s.downloads}/${s.max_downloads} downloads` : `${s.downloads} downloads`);
+  return parts.join(' · ');
+}
+
+async function shareDialog({ file, folder }) {
+  const target = file || folder;
+  const q = file ? `file_id=${file.id}` : `folder_id=${folder.id}`;
+  let list = await api('GET', `/api/shares?${q}`).catch(() => []);
+  const links = h('div.stack', { style: { gap: '10px' } });
+  const renderLinks = () => replace(links, list.map((s) => h('div.stack', { style: { gap: '4px' } },
+    h('div.linkbox',
+      h('input.input', { value: `${baseURL()}/s/${s.token}`, readonly: true, onclick: (e) => e.target.select(), 'data-select': 'no' }),
+      h('button.btn.icon', { type: 'button', title: 'Copy', onclick: () => copyText(`${baseURL()}/s/${s.token}`) }, icon('copy')),
+      h('button.btn.icon.danger', {
+        type: 'button', title: 'Remove link',
+        onclick: async () => {
+          try { await api('DELETE', `/api/shares/${s.id}`); list = list.filter((x) => x !== s); renderLinks(); } catch (e) { fail(e); }
+        },
+      }, icon('trash'))),
+    h('div.small.faint', shareMeta(s)))));
+  renderLinks();
+
+  const exp = h('select.input', EXPIRY_OPTS.map(([v, l]) => h('option', { value: v }, l)));
+  const maxd = h('input.input', { type: 'number', min: '0', placeholder: 'Unlimited downloads' });
+  const pw = h('input.input', { type: 'text', placeholder: 'No password', autocomplete: 'off' });
+  const opts = h('details.more', h('summary', 'Options'), h('div.stack', { style: { marginTop: '10px' } }, h('div.grid2', exp, maxd), pw));
+  const create = h('button.btn.primary.block', {
+    type: 'button',
+    onclick: async () => {
+      create.disabled = true;
+      try {
+        const s = await api('POST', '/api/shares', {
+          file_id: file ? file.id : '', folder_id: folder ? folder.id : '', password: pw.value,
+          expires_at: +exp.value ? Math.floor(Date.now() / 1000) + +exp.value : 0, max_downloads: +maxd.value || 0,
+        });
+        await copyText(`${baseURL()}/s/${s.token}`, 'Link');
+        list = [s, ...list]; renderLinks();
+        pw.value = ''; maxd.value = ''; exp.value = '0'; opts.open = false;
+      } catch (err) { fail(err); } finally { create.disabled = false; }
+    },
+  }, icon('share'), 'Create link');
+  modal({ title: `Share “${target.name}”`, body: [links, opts, create] });
+}
+
+async function sharesPage() {
+  const seq = routeSeq;
+  document.title = 'Shared links · tossr';
+  const list = await api('GET', '/api/shares');
+  if (!isCurrent(seq)) return;
+  const head = h('div.page-head', h('h1', 'Shared links'));
+  if (!list.length) {
+    return setMain(head, h('div.card', h('div.empty', h('div.big', icon('share')), h('h2', 'No shared links'))));
+  }
+  const rows = list.map((s) => h('tr',
+    h('td', h('div.fname', s.file_id ? fileIcon(s.target_name) : h('span.ficon.folder', icon('folder')),
+      h('div', { style: { minWidth: 0 } }, h('div.label', s.target_name), h('div.small.faint.ellipsis', shareMeta(s))))),
+    h('td.actions', h('div.row', { style: { gap: '2px' } },
+      h('button.btn.ghost.icon.sm', { title: 'Copy link', onclick: () => copyText(`${baseURL()}/s/${s.token}`) }, icon('copy')),
+      h('button.btn.ghost.icon.sm', {
+        title: 'Remove link',
+        onclick: async () => {
+          if (!(await confirmDialog('Remove this link?', 'It will stop working immediately.', { label: 'Remove' }))) return;
+          try { await api('DELETE', `/api/shares/${s.id}`); route(); } catch (e) { fail(e); }
+        },
+      }, icon('trash'))))));
+  setMain(head, h('div.card', h('table.table', h('tbody', rows))));
+}
+
+// ---------------------------------------------------------------- drops (owner)
+
+function dropUrl(d) { return `${baseURL()}/d/${d.slug}`; }
+
+function dropStatus(d) {
+  const now = Date.now() / 1000;
+  if (!d.active) return h('span.badge', 'Paused');
+  if (d.expires_at && d.expires_at < now) return h('span.badge.danger', 'Expired');
+  if (d.max_submissions && d.submission_count >= d.max_submissions) return h('span.badge.warn', 'Limit reached');
+  if (d.max_total_size && d.bytes_received >= d.max_total_size) return h('span.badge.warn', 'Full');
+  return h('span.badge.ok', 'Open');
+}
+
+// short human summary of a drop's limits
+function dropSummary(d) {
+  const p = [`${d.submission_count}${d.max_submissions ? '/' + d.max_submissions : ''} uploads`,
+    `${fmtSize(d.bytes_received)}${d.max_total_size ? ' of ' + fmtSize(d.max_total_size) : ''}`];
+  if (d.max_file_size) p.push(`≤ ${fmtSize(d.max_file_size)}/file`);
+  if (d.allowed_types) p.push(d.allowed_types.split(',').join(' '));
+  if (d.has_password) p.push('password');
+  if (d.expires_at) p.push(timeLeft(d.expires_at));
+  return p.join(' · ');
+}
+
+async function dropsPage() {
+  const seq = routeSeq;
+  document.title = 'Drops · tossr';
+  const list = await api('GET', '/api/drops');
+  if (!isCurrent(seq)) return;
+  const newBtn = can('drops') ? h('button.btn.primary', { onclick: () => dropEditor(null) }, icon('plus'), 'New drop') : null;
+  const head = h('div.page-head', h('h1.grow', 'Drops'), list.length ? newBtn : null);
+  if (!list.length) {
+    return setMain(head, h('div.card', h('div.empty',
+      h('div.big', icon('inbox')), h('h2', 'Let anyone send you files'),
+      h('p', { style: { margin: '0 auto 18px' } }, 'Create a link, share it, receive files.'),
+      newBtn)));
+  }
+  const rows = list.map((d) => h('tr.clickable', { onclick: () => navigate(`/drops/${d.id}`) },
+    h('td', h('div.fname', h('span.ficon.folder', icon('inbox')),
+      h('div', { style: { minWidth: 0 } },
+        h('div.row', { style: { gap: '8px' } }, h('span.label', d.title), dropStatus(d)),
+        h('div.small.faint.ellipsis', dropSummary(d))))),
+    h('td.actions', h('button.btn.sm', { onclick: (e) => { e.stopPropagation(); copyText(dropUrl(d)); } }, icon('copy'), h('span.hide-sm', 'Copy link')))));
+  setMain(head, h('div.card', h('table.table', h('tbody', rows))));
+}
+
+function dropEditor(d) {
+  const isNew = !d;
+  d = d || { title: '', description: '', slug: '', active: true, allow_message: true, subfolders: true, require_name: false, require_email: false };
+  const title = h('input.input', { value: d.title, placeholder: 'e.g. Wedding photos', required: true, maxlength: 120 });
+  const desc = h('textarea.input', { placeholder: 'Message for uploaders (optional)', rows: 2 }, d.description);
+  const slug = h('input.input', { value: d.slug, placeholder: 'random', pattern: '[a-z0-9][a-z0-9\\-]{1,62}[a-z0-9]' });
+  let folderId = d.folder_id || '';
+  const folderLabel = h('span.grow.ellipsis', d.folder_id ? (d.folder_path || []).join(' / ') || 'Chosen folder' : 'Drops / <title>');
+  const folderBtn = h('button.btn.block', {
+    type: 'button',
+    onclick: async () => {
+      const id = await pickFolder('Save uploads to…', { current: folderId, action: 'Choose' }).catch(fail);
+      if (id == null) return;
+      folderId = id;
+      const tree = await api('GET', '/api/tree');
+      const by = Object.fromEntries(tree.map((f) => [f.id, f]));
+      const parts = []; let cur = id;
+      while (cur && by[cur]) { parts.unshift(by[cur].name); cur = by[cur].parent_id; }
+      folderLabel.textContent = id ? parts.join(' / ') : 'Files';
+    },
+  }, icon('folder'), folderLabel);
+
+  const maxFile = sizeInput(d.max_file_size);
+  const maxTotal = sizeInput(d.max_total_size);
+  const maxFiles = h('input.input', { type: 'number', min: '0', value: d.max_files || '', placeholder: 'No limit' });
+  const maxSubs = h('input.input', { type: 'number', min: '0', value: d.max_submissions || '', placeholder: 'No limit' });
+  const types = h('input.input', { value: d.allowed_types || '', placeholder: 'Any, e.g. .pdf, image/*' });
+  const toLocal = (ts) => { const t = new Date(ts * 1000); t.setMinutes(t.getMinutes() - t.getTimezoneOffset()); return t.toISOString().slice(0, 16); };
+  const expires = h('input.input', { type: 'datetime-local', value: d.expires_at ? toLocal(d.expires_at) : '' });
+  const pw = h('input.input', { type: 'text', autocomplete: 'off', placeholder: d.has_password ? '•••••• (unchanged)' : 'None' });
+  const clearPw = d.has_password ? checkbox('Remove password', false) : null;
+  const reqName = checkbox('Ask for name', d.require_name);
+  const reqEmail = checkbox('Ask for email', d.require_email);
+  const allowMsg = checkbox('Allow a message', d.allow_message);
+  const subf = checkbox('Folder per upload', d.subfolders);
+  const val = (c) => c.querySelector('input').checked;
+
+  const more = h('details.more', { open: !isNew },
+    h('summary', 'Limits & options'),
+    h('div.stack', { style: { marginTop: '12px', gap: '14px' } },
+      h('div.grid2',
+        field('Link', h('div.inline-group', h('span.prefix', '/d/'), slug)),
+        field('Save to', folderBtn),
+        field('Max file size', maxFile),
+        field('Max files per upload', maxFiles),
+        field('Total size', maxTotal),
+        field('Max uploads', maxSubs),
+        field('Allowed types', types),
+        field('Closes on', expires),
+        field('Password', pw), clearPw ? h('div', { style: { alignSelf: 'end', paddingBottom: '8px' } }, clearPw) : h('div')),
+      h('div.checks', reqName, reqEmail, allowMsg, subf)));
+
+  modal({
+    title: isNew ? 'New drop' : 'Edit drop', cls: 'wide',
+    body: [field('Title', title), field('Description', desc), more],
+    actions: [{ label: 'Cancel' }, {
+      label: isNew ? 'Create' : 'Save', primary: true, submit: true,
+      onClick: async () => {
+        const payload = {
+          title: title.value, description: desc.value, slug: slug.value.trim().toLowerCase(), folder_id: folderId,
+          max_file_size: maxFile.getBytes(), max_total_size: maxTotal.getBytes(),
+          max_files: +maxFiles.value || 0, max_submissions: +maxSubs.value || 0, allowed_types: types.value,
+          expires_at: expires.value ? Math.floor(new Date(expires.value).getTime() / 1000) : 0,
+          require_name: val(reqName), require_email: val(reqEmail), allow_message: val(allowMsg), subfolders: val(subf), active: d.active,
+        };
+        if (pw.value) payload.password = pw.value;
+        else if (clearPw && val(clearPw)) payload.password = '';
+        const saved = isNew ? await api('POST', '/api/drops', payload) : await api('PUT', `/api/drops/${d.id}`, payload);
+        if (isNew) { await copyText(dropUrl(saved), 'Drop link'); navigate(`/drops/${saved.id}`); } else route();
+      },
+    }],
+  });
+}
+
+async function dropDetailPage(id) {
+  const seq = routeSeq;
+  const { drop: d, submissions } = await api('GET', `/api/drops/${id}`);
+  if (!isCurrent(seq)) return;
+  document.title = `${d.title} · tossr`;
+  const editable = can('drops');
+  const toggle = async () => {
+    try {
+      await api('PUT', `/api/drops/${d.id}`, { ...d, active: !d.active, password: undefined });
+      toast(d.active ? 'Paused' : 'Reopened'); route();
+    } catch (e) { fail(e); }
+  };
+  const head = h('div.page-head',
+    h('div.grow', { style: { minWidth: 0 } },
+      h('a.small', { href: '/drops', 'data-link': true }, '← Drops'),
+      h('div.row', { style: { marginTop: '4px' } }, h('h1.ellipsis', d.title), dropStatus(d))),
+    editable ? h('button.btn', { onclick: toggle }, icon(d.active ? 'pause' : 'play'), d.active ? 'Pause' : 'Resume') : null,
+    editable ? h('button.btn', { onclick: () => dropEditor(d) }, icon('edit'), 'Edit') : null,
+    menuButton(() => [
+      { icon: 'external', label: 'Open upload page', action: () => window.open(dropUrl(d), '_blank') },
+      d.folder_id ? { icon: 'folder', label: 'Open folder', action: () => navigate(`/folder/${d.folder_id}`) } : null,
+      '-',
+      {
+        icon: 'trash', label: 'Delete drop', danger: true,
+        action: async () => {
+          if (!(await confirmDialog('Delete this drop?', 'The link stops working. Received files are kept.'))) return;
+          try { await api('DELETE', `/api/drops/${d.id}`); toast('Drop deleted'); navigate('/drops'); } catch (e) { fail(e); }
+        },
+      },
+    ]));
+
+  const top = h('div.card.pad.stack', { style: { gap: '8px' } },
+    linkBox(dropUrl(d)),
+    h('div.small.muted', dropSummary(d), d.folder_path ? ` · saved to ${d.folder_path.join(' / ')}` : ''));
+
+  const subs = submissions.length ? submissions.map((s) => h('div.card.sub',
+    h('div.row',
+      h('span.avatar', (s.name || s.email || '?')[0]),
+      h('div.grow', { style: { minWidth: 0 } },
+        h('div.ellipsis', { style: { fontWeight: 600 } }, s.name || s.email || 'Anonymous',
+          s.name && s.email ? h('span.muted', { style: { fontWeight: 400 } }, ` · ${s.email}`) : null),
+        h('div.small.faint', `${timeAgo(s.created_at)} · ${s.file_count} file${s.file_count !== 1 ? 's' : ''} · ${fmtSize(s.total_size)}`,
+          s.status === 'pending' ? ' · incomplete' : '')),
+      menuButton(() => [
+        s.folder_id ? { icon: 'folder', label: 'Open folder', action: () => navigate(`/folder/${s.folder_id}`) } : null,
+        s.email ? { icon: 'mail', label: 'Copy email', action: () => copyText(s.email, 'Email') } : null,
+        '-',
+        { icon: 'x', label: 'Remove from list', action: async () => { try { await api('DELETE', `/api/submissions/${s.id}`); route(); } catch (e) { fail(e); } } },
+        {
+          icon: 'trash', label: 'Delete with files', danger: true,
+          action: async () => {
+            if (!(await confirmDialog('Delete this upload and its files?', 'The files are permanently deleted.'))) return;
+            try { await api('DELETE', `/api/submissions/${s.id}?files=1`); route(); refreshUsage(); } catch (e) { fail(e); }
+          },
+        },
+      ])),
+    s.message ? h('div.msg', s.message) : null,
+    s.files.length ? h('div.flist', s.files.map((f) => h('a', {
+      href: `/api/files/${f.id}/download`,
+      onclick: (e) => { e.preventDefault(); previewDialog(f, `/api/files/${f.id}/download`); },
+    }, fileIcon(f.name, f.mime), h('span.grow.ellipsis', f.name), h('span.small.faint', fmtSize(f.size))))) : null))
+    : [h('div.card', h('div.empty', h('div.big', icon('inbox')), h('h2', 'Nothing received yet')))];
+
+  setMain(head, h('div.stack', { style: { gap: '14px' } }, top, subs));
+}
+
+// ---------------------------------------------------------------- settings & admin
+
+function describeUA(ua = '') {
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /curl|Go-http|python/i.test(ua) ? 'Script / API' : 'Browser';
+  const os = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${browser} on ${os}` : browser;
+}
+
+function sessionRow(s, onRevoke) {
+  return h('div.row', { style: { padding: '10px 0', borderBottom: '1px solid var(--border)' } },
+    h('span.ficon', icon('monitor')),
+    h('div.grow', { style: { minWidth: 0 } },
+      h('div', { style: { fontWeight: 550 } }, describeUA(s.user_agent), s.current ? h('span.badge.ok', { style: { marginLeft: '8px' } }, 'This device') : null),
+      h('div.small.faint.ellipsis', `${s.ip || 'unknown IP'} · active ${timeAgo(s.last_seen_at || s.created_at)} · signed in ${fmtDate(s.created_at, false)}`)),
+    onRevoke && !s.current ? h('button.btn.sm', { type: 'button', onclick: () => onRevoke(s) }, 'Sign out') : null);
+}
+
+const PERM_INFO = [
+  ['upload', 'upload', 'Upload files'],
+  ['drops', 'inbox', 'Create drops'],
+  ['share', 'share', 'Create share links'],
+];
+
+function permBadges(u) {
+  return PERM_INFO.map(([k, ic, label]) => {
+    const on = u.is_admin || u.perms[k];
+    return h(`span.badge${on ? '' : '.off'}`, { title: `${label}: ${on ? 'allowed' : 'not allowed'}` }, icon(ic), label.split(' ').pop());
+  });
+}
+
+async function settingsPage() {
+  const seq = routeSeq;
+  document.title = 'Settings · wrzuta';
+  const sessions = await api('GET', '/api/me/sessions').catch(() => []);
+  if (!isCurrent(seq)) return;
+  const u = state.user;
+
+  // profile
+  const dname = h('input.input', { value: u.display_name, placeholder: u.username, autocomplete: 'name' });
+  const email = h('input.input', { type: 'email', value: u.email, placeholder: 'you@example.com', autocomplete: 'email' });
+  const profile = h('form.stack',
+    h('div.grid2', field('Display name', dname), field('Email', email)),
+    h('div', h('button.btn.primary', { type: 'submit' }, 'Save profile')));
+  profile.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('PATCH', '/api/me', { display_name: dname.value, email: email.value });
+      await loadStatus(); shell = null; toast('Profile saved'); route();
+    } catch (ex) { fail(ex); }
+  });
+
+  // password
+  const cur = h('input.input', { type: 'password', autocomplete: 'current-password' });
+  const nw = h('input.input', { type: 'password', autocomplete: 'new-password' });
+  const pwForm = h('form.stack', h('div.grid2', field('Current password', cur), field('New password', nw)),
+    h('div', h('button.btn.primary', { type: 'submit' }, 'Change password')));
+  pwForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api('POST', '/api/me/password', { current: cur.value, new: nw.value }); toast('Password changed — other devices were signed out'); route(); } catch (ex) { fail(ex); }
+  });
+
+  const sessList = h('div', sessions.map((s) => sessionRow(s, async (x) => {
+    try { await api('DELETE', `/api/me/sessions/${x.id}`); toast('Signed out'); route(); } catch (ex) { fail(ex); }
+  })));
+
+  setMain(
+    h('div.page-head', h('h1', 'Settings')),
+    h('div.stack', { style: { maxWidth: '680px', gap: '16px' } },
+      h('div.card.pad.stack',
+        h('div.row', h('span.avatar.lg', initial(u)), h('div.grow',
+          h('h2', displayName(u)),
+          h('div.small.muted', `@${u.username} · ${u.is_admin ? 'Administrator' : 'Member'}`)),
+        h('div.small.muted', u.quota ? `${fmtSize(u.used)} of ${fmtSize(u.quota)}` : `${fmtSize(u.used)} used`)),
+        h('div.row.wrap', { style: { gap: '5px' } }, permBadges(u))),
+      h('div.card.pad.stack', h('h2', 'Profile'), profile),
+      h('div.card.pad.stack', h('h2', 'Password'), pwForm),
+      h('div.card.pad', h('h2', { style: { marginBottom: '4px' } }, 'Signed-in devices'), sessList),
+      h('p.small.faint', `wrzuta ${state.version}`)));
+}
+
+function forcedPasswordPage() {
+  document.title = 'Set a new password · wrzuta';
+  shell = null;
+  const cur = h('input.input', { type: 'password', autocomplete: 'current-password', required: true });
+  const nw = h('input.input', { type: 'password', autocomplete: 'new-password', required: true });
+  const nw2 = h('input.input', { type: 'password', autocomplete: 'new-password', required: true });
+  const err = h('div.error-box.hidden');
+  const form = h('form.stack', field('Current (temporary) password', cur), field('New password', nw), field('Repeat new password', nw2), err,
+    h('button.btn.primary.block.lg', { type: 'submit' }, 'Save and continue'));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.classList.add('hidden');
+    if (nw.value !== nw2.value) { err.textContent = 'The new passwords don’t match.'; err.classList.remove('hidden'); return; }
+    try {
+      await api('POST', '/api/me/password', { current: cur.value, new: nw.value });
+      await loadStatus();
+      navigate('/', true);
+    } catch (ex) { err.textContent = ex.message; err.classList.remove('hidden'); }
+  });
+  replace(app, h('div.auth', h('div.card',
+    h('div.brand', h('img', { src: '/favicon.svg', alt: '' }), 'wrzuta'),
+    h('p.muted', { style: { textAlign: 'center', marginBottom: '22px' } }, 'Choose a new password'),
+    form,
+    h('p.small', { style: { textAlign: 'center', marginTop: '16px' } }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, 'Log out')))));
+  cur.focus();
+}
+
+function credentialsDialog(title, username, password) {
+  const text = `URL: ${baseURL()}\nUsername: ${username}\nTemporary password: ${password}`;
+  modal({
+    title,
+    body: [
+      h('p.muted', 'Shown only once.'),
+      h('div.card.pad.mono', { style: { whiteSpace: 'pre-wrap', background: 'var(--surface-2)' } }, text),
+    ],
+    actions: [{ label: 'Done' }, { label: 'Copy', primary: true, onClick: () => { copyText(text, 'Credentials'); return false; } }],
+  });
+}
+
+async function adminPage(tab = 'users') {
+  const seq = routeSeq;
+  if (!state.user.is_admin) return navigate('/', true);
+  document.title = 'Administration · wrzuta';
+  const data = await api('GET', '/api/admin/users');
+  if (!isCurrent(seq)) return;
+  const tabs = h('div.tabs',
+    h(`a${tab === 'users' ? '.active' : ''}`, { href: '/admin', 'data-link': true }, icon('users'), 'Users', h('span.count', data.users.length)),
+    h(`a${tab === 'settings' ? '.active' : ''}`, { href: '/admin/settings', 'data-link': true }, icon('settings'), 'Server settings'));
+  const head = h('div.page-head',
+    h('h1.grow', 'Administration'),
+    tab === 'users' ? h('button.btn.primary', { onclick: () => userEditor(null, data.settings) }, icon('plus'), 'Add user') : null);
+  setMain(head, tabs, tab === 'settings' ? serverSettingsView(data.settings) : usersView(data));
+}
+
+function usersView(data) {
+  const me = state.user.id;
+  const active = data.users.filter((u) => !u.disabled).length;
+  const disk = data.disk;
+  const stat = (k, v, sub) => h('div.card.stat', h('div.k', k), h('div.v', v), sub ? h('div.small.faint', sub) : null);
+  const stats = h('div.stats',
+    stat('Users', `${active}${active !== data.users.length ? ' / ' + data.users.length : ''}`),
+    stat('Stored', fmtSize(data.total_used)),
+    disk ? stat('Disk free', fmtSize(disk.free)) : null);
+
+  const filter = h('input.input', { type: 'search', placeholder: 'Filter users' });
+  const tbody = h('tbody');
+  const render = () => {
+    const q = filter.value.trim().toLowerCase();
+    const list = data.users.filter((u) => !q || [u.username, u.display_name, u.email].some((x) => x.toLowerCase().includes(q)));
+    replace(tbody, list.map((u) => userRow(u, me)));
+    if (!list.length) tbody.append(h('tr', h('td', { colspan: 5 }, h('div.empty', { style: { padding: '30px' } }, 'No users match.'))));
+  };
+  filter.addEventListener('input', render);
+  render();
+  return h('div.stack', { style: { gap: '16px' } }, stats,
+    h('div.row', h('div.search', { style: { width: '280px' } }, icon('search'), filter)),
+    h('div.card', h('table.table',
+      h('thead', h('tr', h('th', 'User'), h('th.hide-sm', 'Permissions'), h('th.hide-sm', 'Storage'), h('th.hide-sm', 'Last login'), h('th'))),
+      tbody)));
+}
+
+function userRow(u, me) {
+  const pct = u.quota ? Math.min(100, (u.used / u.quota) * 100) : 0;
+  const status = [
+    u.is_admin ? h('span.badge.accent', icon('shield'), 'Admin') : null,
+    u.disabled ? h('span.badge.danger', icon('ban'), 'Disabled') : null,
+    u.must_change_password ? h('span.badge.warn', icon('key'), 'Must change password') : null,
+  ];
+  return h(`tr${u.disabled ? '.dim' : ''}`,
+    h('td', h('div.fname',
+      h('span.avatar', initial(u)),
+      h('div', { style: { minWidth: 0 } },
+        h('div.row.wrap', { style: { gap: '6px' } }, h('span.label', displayName(u)), u.id === me ? h('span.faint.small', '(you)') : null, status),
+        h('div.small.faint.ellipsis', `@${u.username}${u.email ? ' · ' + u.email : ''}`)))),
+    h('td.hide-sm', u.is_admin ? h('span.small.muted', 'Everything') : h('div.row.wrap', { style: { gap: '4px' } }, permBadges(u))),
+    h('td.hide-sm', { style: { minWidth: '150px' } },
+      h('div.small', fmtSize(u.used), h('span.faint', u.quota ? ` / ${fmtSize(u.quota)}` : ' · unlimited')),
+      u.quota ? h(`div.meter${pct > 95 ? '.danger' : pct > 80 ? '.warn' : ''}`, { style: { margin: '4px 0 0' } }, h('div', { style: { width: pct + '%' } })) : null),
+    h('td.hide-sm.small.muted', u.last_login_at ? timeAgo(u.last_login_at) : 'never', u.sessions ? h('div.faint', `${u.sessions} device${u.sessions > 1 ? 's' : ''}`) : null),
+    h('td.actions', menuButton(() => userMenu(u, me))));
+}
+
+function userMenu(u, me) {
+  const self = u.id === me;
+  const patch = async (body, msg) => {
+    try { await api('PATCH', `/api/admin/users/${u.id}`, body); toast(msg); route(); } catch (e) { fail(e); }
+  };
+  return [
+    { icon: 'edit', label: 'Edit user', action: () => userEditor(u) },
+    self ? null : {
+      icon: 'key', label: 'Reset password',
+      action: async () => {
+        if (!(await confirmDialog(`Reset ${displayName(u)}’s password?`, 'They will be signed out and get a temporary password.', { danger: false, label: 'Reset' }))) return;
+        try { const r = await api('POST', `/api/admin/users/${u.id}/reset-password`); credentialsDialog('Temporary password', u.username, r.password); route(); } catch (e) { fail(e); }
+      },
+    },
+    self || u.must_change_password ? null : { icon: 'refresh', label: 'Require password change', action: () => patch({ must_change_password: true }, 'They’ll have to change it at next login') },
+    { icon: 'monitor', label: 'Devices & sessions', action: () => sessionsDialog(u) },
+    '-',
+    self ? null : u.is_admin
+      ? { icon: 'user', label: 'Make member', action: () => patch({ is_admin: false }, `${u.username} is now a member`) }
+      : { icon: 'shield', label: 'Make admin', action: () => patch({ is_admin: true }, `${u.username} is now an admin`) },
+    self ? null : u.disabled
+      ? { icon: 'check', label: 'Enable account', action: () => patch({ disabled: false }, 'Account enabled') }
+      : {
+        icon: 'ban', label: 'Disable account',
+        action: async () => {
+          if (!(await confirmDialog(`Disable ${displayName(u)}?`, 'They can’t log in; their drops and links stop working. Files are kept.', { label: 'Disable' }))) return;
+          patch({ disabled: true }, 'Account disabled');
+        },
+      },
+    self ? null : { icon: 'trash', label: 'Delete user', danger: true, action: () => deleteUserDialog(u) },
+  ];
+}
+
+function deleteUserDialog(u) {
+  const inp = h('input.input', { placeholder: u.username, autocomplete: 'off', 'data-select': 'no' });
+  modal({
+    title: `Delete ${displayName(u)}?`,
+    body: [
+      h('p.muted', `Permanently deletes ${u.files} file${u.files !== 1 ? 's' : ''} (${fmtSize(u.used)}), ${u.drops} drop${u.drops !== 1 ? 's' : ''} and ${u.shares} link${u.shares !== 1 ? 's' : ''}.`),
+      field(`Type ${u.username} to confirm`, inp),
+    ],
+    actions: [{ label: 'Cancel' }, {
+      label: 'Delete user', danger: true, submit: true,
+      onClick: async () => {
+        if (inp.value.trim() !== u.username) { toast('The username doesn’t match', 'error'); return false; }
+        await api('DELETE', `/api/admin/users/${u.id}`);
+        toast('User deleted'); route();
+      },
+    }],
+  });
+}
+
+async function sessionsDialog(u) {
+  const list = await api('GET', `/api/admin/users/${u.id}/sessions`).catch((e) => { fail(e); return null; });
+  if (!list) return;
+  modal({
+    title: `${displayName(u)} — devices`,
+    body: list.length ? h('div', list.map((s) => sessionRow(s))) : h('p.muted', 'Not signed in anywhere.'),
+    actions: [{ label: 'Close' }, list.filter((s) => !s.current).length ? {
+      label: 'Sign out everywhere', danger: true,
+      onClick: async () => { const r = await api('DELETE', `/api/admin/users/${u.id}/sessions`); toast(`Signed out of ${r.revoked} session${r.revoked !== 1 ? 's' : ''}`); route(); },
+    } : null].filter(Boolean),
+  });
+}
+
+function userEditor(u, settings) {
+  const isNew = !u;
+  const defaults = (settings && settings.default_perms) || { upload: true, drops: true, share: true };
+  u = u || { username: '', display_name: '', email: '', is_admin: false, disabled: false, must_change_password: true, quota: (settings && settings.default_quota) || 0, perms: defaults };
+  const self = u.id === state.user.id;
+
+  const username = h('input.input', { value: u.username, autocomplete: 'off', required: true, placeholder: 'e.g. anna' });
+  const dname = h('input.input', { value: u.display_name, autocomplete: 'off', placeholder: 'e.g. Anna Kowalska' });
+  const email = h('input.input', { type: 'email', value: u.email, autocomplete: 'off', placeholder: 'Optional' });
+  const pw = h('input.input', { type: 'text', autocomplete: 'off', placeholder: isNew ? '' : 'Unchanged' });
+  const gen = h('button.btn', { type: 'button', onclick: () => { pw.value = `${Math.random().toString(36).slice(2, 6)}-${Math.random().toString(36).slice(2, 6)}-${Math.random().toString(36).slice(2, 6)}`; } }, icon('refresh'), 'Generate');
+  const mustChange = checkbox('Change at next login', u.must_change_password);
+
+  const role = h('div.segmented',
+    ['member', 'admin'].map((r) => h('label', h('input', { type: 'radio', name: 'role', value: r, checked: (r === 'admin') === u.is_admin, disabled: self }),
+      h('span', icon(r === 'admin' ? 'shield' : 'user'), r === 'admin' ? 'Administrator' : 'Member'))));
+  const permBoxes = PERM_INFO.map(([k, , label]) => { const c = checkbox(label, u.perms[k], k); c.dataset.perm = k; return c; });
+  const quota = sizeInput(u.quota, 'Unlimited');
+  const disabled = isNew || self ? null : checkbox('Account disabled', u.disabled);
+
+  const isAdmin = () => role.querySelector('input:checked').value === 'admin';
+  const syncRole = () => {
+    const adm = isAdmin();
+    permBoxes.forEach((c) => { const i = c.querySelector('input'); i.disabled = adm; c.style.opacity = adm ? 0.55 : 1; if (adm) i.checked = true; });
+  };
+  role.addEventListener('change', syncRole);
+  syncRole();
+
+  const body = [
+    h('div.grid2', field('Username', username), field('Display name', dname), field('Email', email), field('Storage quota', quota)),
+    field(isNew ? 'Password' : 'New password', h('div.inline-group', pw, gen)),
+    mustChange,
+    h('div.section-title', 'Role'),
+    role,
+    h('div.section-title', 'Permissions'),
+    h('div.checks', permBoxes),
+    disabled,
+  ];
+
+  modal({
+    title: isNew ? 'Add user' : `Edit ${displayName(u)}`, cls: 'wide', body,
+    actions: [{ label: 'Cancel' }, {
+      label: isNew ? 'Create user' : 'Save changes', primary: true, submit: true,
+      onClick: async () => {
+        const perms = Object.fromEntries(permBoxes.map((c) => [c.dataset.perm, c.querySelector('input').checked]));
+        const payload = {
+          username: username.value.trim(), display_name: dname.value, email: email.value.trim(),
+          is_admin: isAdmin(), perms, quota: quota.getBytes(),
+          must_change_password: mustChange.querySelector('input').checked,
+        };
+        if (isNew) {
+          if (!pw.value) { toast('Enter or generate a password', 'error'); return false; }
+          payload.password = pw.value;
+          const created = await api('POST', '/api/admin/users', payload);
+          toast('User created');
+          route();
+          credentialsDialog('User created', created.username, pw.value);
+        } else {
+          if (pw.value) payload.password = pw.value;
+          if (disabled) payload.disabled = disabled.querySelector('input').checked;
+          await api('PATCH', `/api/admin/users/${u.id}`, payload);
+          toast('Saved');
+          if (self) { await loadStatus(); shell = null; }
+          route();
+        }
+      },
+    }],
+  });
+}
+
+function serverSettingsView(st) {
+  const signup = checkbox('Allow public sign-up', st.signup);
+  const baseUrl = h('input.input', { value: st.base_url, placeholder: location.origin });
+  const dq = sizeInput(st.default_quota, 'Unlimited');
+  const mfs = sizeInput(st.max_file_size, 'Unlimited');
+  const chunk = sizeInput(st.chunk_size, '8');
+  const par = h('input.input', { type: 'number', min: '1', max: '10', value: st.parallel_uploads });
+  const days = h('input.input', { type: 'number', min: '1', max: '365', value: st.session_days });
+  const perms = PERM_INFO.map(([k, , label]) => { const c = checkbox(label, st.default_perms[k], k); c.dataset.perm = k; return c; });
+  const form = h('form.stack', { style: { gap: '16px', maxWidth: '680px' } },
+    h('div.card.pad.stack',
+      h('h2', 'General'),
+      field('Public URL', baseUrl),
+      h('div.grid2', field('Login lasts (days)', days)),
+      signup),
+    h('div.card.pad.stack',
+      h('h2', 'Uploads'),
+      h('div.grid2',
+        field('Max file size', mfs),
+        field('Chunk size', chunk),
+        field('Parallel uploads', par))),
+    h('div.card.pad.stack',
+      h('h2', 'New users'),
+      h('div.grid2', field('Default quota', dq)),
+      h('div.checks', perms)),
+    h('div', h('button.btn.primary', { type: 'submit' }, 'Save')));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const saved = await api('PUT', '/api/admin/settings', {
+        signup: signup.querySelector('input').checked, base_url: baseUrl.value.trim(),
+        default_quota: dq.getBytes(), max_file_size: mfs.getBytes(),
+        chunk_size: chunk.getBytes() || 8 << 20, parallel_uploads: +par.value || 3, session_days: +days.value || 30,
+        default_perms: Object.fromEntries(perms.map((c) => [c.dataset.perm, c.querySelector('input').checked])),
+      });
+      Object.assign(state, { signup: saved.signup, baseURL: saved.base_url, chunkSize: saved.chunk_size, parallelUploads: saved.parallel_uploads });
+      toast('Saved');
+    } catch (ex) { fail(ex); }
+  });
+  return form;
+}
+
+// ---------------------------------------------------------------- public: drop upload page
+
+function publicFrame(...children) {
+  replace(app, h('div.public',
+    h('a.brand', { href: '/' }, h('img', { src: '/favicon.svg', alt: '' }), h('span', 'tossr')),
+    ...children,
+));
+}
+
+function extOk(name, rules) {
+  if (!rules) return true;
+  const ext = '.' + (name.split('.').pop() || '').toLowerCase();
+  const kind = fileKind(name);
+  return rules.split(',').some((r) => {
+    if (r.startsWith('.')) return ext === r;
+    if (r.endsWith('/*')) return r.startsWith(kind + '/') || (r === 'text/*' && ['.txt', '.md', '.csv'].includes(ext));
+    return false;
+  });
+}
+
+async function publicDropPage(slug) {
+  let info;
+  try { info = await api('GET', `/api/p/drops/${encodeURIComponent(slug)}`); } catch (e) {
+    return publicFrame(h('div.card.public-card', h('div.empty', h('div.big', icon('inbox')), h('h2', 'Drop not found'), h('p', e.message))));
+  }
+  document.title = `${info.title} · tossr`;
+  const card = h('div.card.public-card');
+  publicFrame(card);
+  const header = () => [
+    h('h1', info.title),
+    h('p.from', `Send files to ${info.owner}`),
+    info.description ? h('p.descr', info.description) : null,
+  ];
+  if (info.closed) {
+    card.append(...header(), h('div.empty', { style: { padding: '36px 0 10px' } }, h('div.big', icon('lock')), h('h2', 'Closed'), h('p', info.closed)));
+    return;
+  }
+  let password = '';
+  if (info.password_required) {
+    const pw = h('input.input', { type: 'password', placeholder: 'Password', autocomplete: 'off' });
+    const err = h('div.error-box.hidden');
+    const form = h('form.stack', { style: { marginTop: '20px' } }, field('This drop is password-protected', pw), err, h('button.btn.primary.lg', { type: 'submit' }, 'Continue'));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api('POST', `/api/p/drops/${encodeURIComponent(slug)}/unlock`, undefined, { 'X-Drop-Password': pw.value });
+        password = pw.value; info.description = r.description;
+        renderForm();
+      } catch (ex) { err.textContent = ex.message; err.classList.remove('hidden'); }
+    });
+    replace(card, h('h1', info.title), h('p.from', `Send files to ${info.owner}`), form);
+    pw.focus();
+    return;
+  }
+  renderForm();
+
+  function renderForm() {
+    let picked = []; // {file, error}
+    const chips = [];
+    if (info.max_file_size) chips.push(h('span.badge', `Up to ${fmtSize(info.max_file_size)} per file`));
+    if (info.max_files) chips.push(h('span.badge', `Max ${info.max_files} files`));
+    if (info.remaining_bytes >= 0) chips.push(h('span.badge', `${fmtSize(info.remaining_bytes)} left`));
+    if (info.allowed_types) chips.push(h('span.badge', info.allowed_types.split(',').join(' ')));
+    if (info.expires_at) chips.push(h('span.badge', icon('clock'), `Closes ${fmtDate(info.expires_at)}`));
+
+    const name = h('input.input', { placeholder: info.require_name ? 'Required' : 'Optional', maxlength: 100, autocomplete: 'name' });
+    const email = h('input.input', { type: 'email', placeholder: info.require_email ? 'Required' : 'Optional', maxlength: 200, autocomplete: 'email' });
+    const msg = info.allow_message ? h('textarea.input', { placeholder: 'Optional message', rows: 2, maxlength: 2000 }) : null;
+    const accept = (info.allowed_types || '').split(',').filter(Boolean).join(',');
+    const listEl = h('div.pfiles');
+    const err = h('div.error-box.hidden');
+    const sendBtn = h('button.btn.primary.lg.block', { type: 'button', disabled: true }, icon('upload'), 'Send files');
+    const dz = h('div.dropzone', { tabindex: 0, role: 'button' },
+      h('div.big', icon('upload')), h('strong', 'Drop files here'), h('span', 'or click to choose'));
+
+    const validate = (file) => {
+      if (info.max_file_size && file.size > info.max_file_size) return `Too large (max ${fmtSize(info.max_file_size)})`;
+      if (!extOk(file.name, info.allowed_types)) return 'File type not accepted';
+      return '';
+    };
+    const addFiles = (files) => {
+      for (const f of files) if (!picked.some((p) => p.file.name === f.name && p.file.size === f.size)) picked.push({ file: f, error: validate(f), loaded: 0 });
+      renderList();
+    };
+    const total = () => picked.reduce((n, p) => n + p.file.size, 0);
+    const renderList = () => {
+      replace(listEl, ...picked.map((p) => {
+        p.bar = h('div', { style: { width: '0%' } });
+        return h(`div.pfile${p.error ? '.bad' : ''}`,
+          fileIcon(p.file.name, p.file.type),
+          h('div.grow', { style: { minWidth: 0 } },
+            h('div.label.ellipsis', p.file.name),
+            h('div.small.faint', p.error || fmtSize(p.file.size)),
+            h('div.bar', p.bar)),
+          h('button.btn.ghost.icon.sm', { type: 'button', title: 'Remove', onclick: () => { picked = picked.filter((x) => x !== p); renderList(); } }, icon('x')));
+      }));
+      let problem = '';
+      if (picked.some((p) => p.error)) problem = 'Remove the files marked in red to continue.';
+      else if (info.max_files && picked.length > info.max_files) problem = `You can send at most ${info.max_files} files.`;
+      else if (info.remaining_bytes >= 0 && total() > info.remaining_bytes) problem = `These files are too large — only ${fmtSize(info.remaining_bytes)} of space left.`;
+      err.textContent = problem; err.classList.toggle('hidden', !problem);
+      sendBtn.disabled = !picked.length || !!problem;
+      sendBtn.lastChild.textContent = picked.length ? `Send ${picked.length} file${picked.length > 1 ? 's' : ''} · ${fmtSize(total())}` : 'Send files';
+    };
+
+    dz.addEventListener('click', async () => addFiles(await pickFiles({ accept })));
+    dz.addEventListener('keydown', async (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addFiles(await pickFiles({ accept })); } });
+    dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+    dz.addEventListener('drop', async (e) => {
+      e.preventDefault(); dz.classList.remove('over');
+      const got = await filesFromDrop(e.dataTransfer);
+      addFiles(got.map((g) => g.file));
+    });
+
+    sendBtn.addEventListener('click', send);
+
+    const fields = [];
+    fields.push(h('div.grid2', field(info.require_name ? 'Your name' : 'Your name (optional)', name), field(info.require_email ? 'Your email' : 'Email (optional)', email)));
+    if (msg) fields.push(field('Message', msg));
+
+    replace(card, ...header(), chips.length ? h('div.chips', chips) : null,
+      h('div.stack', { style: { marginTop: '22px', gap: '14px' } }, dz, listEl, ...fields, err, sendBtn));
+
+    async function send() {
+      err.classList.add('hidden');
+      sendBtn.disabled = true;
+      dz.style.pointerEvents = 'none'; dz.style.opacity = '.5';
+      let sub;
+      try {
+        sub = await api('POST', `/api/p/drops/${encodeURIComponent(slug)}/submissions`, {
+          name: name.value, email: email.value, message: msg ? msg.value : '',
+          files: picked.map((p) => ({ name: p.file.name, size: p.file.size })),
+        }, info.password_required ? { 'X-Drop-Password': password } : {});
+      } catch (e) {
+        err.textContent = e.message; err.classList.remove('hidden');
+        sendBtn.disabled = false; dz.style.pointerEvents = ''; dz.style.opacity = '';
+        return;
+      }
+      // switch to progress view
+      const bigBar = h('div');
+      const status = h('div.small.muted', 'Starting…');
+      listEl.querySelectorAll('.btn').forEach((b) => b.remove());
+      replace(card, ...header(), h('div.stack', { style: { marginTop: '22px' } },
+        h('div.row', h('h2.grow', 'Uploading…'), status), h('div.big-progress', bigBar), listEl));
+      state.publicUploading = true;
+      const totalBytes = total() || 1;
+      const started = Date.now();
+      const update = () => {
+        const done = picked.reduce((n, p) => n + p.loaded, 0);
+        bigBar.style.width = `${(done / totalBytes) * 100}%`;
+        const secs = (Date.now() - started) / 1000;
+        const rate = done / Math.max(secs, 0.1);
+        status.textContent = `${fmtSize(done)} of ${fmtSize(totalBytes)}${secs > 2 ? ` · ${fmtSize(rate)}/s` : ''}`;
+      };
+      const failed = [];
+      await pool(picked.map((p, i) => [p, sub.uploads[i]]), info.parallel_uploads || 3, async ([p, slot]) => {
+        try {
+          await uploadToSlot(slot, p.file, sub.chunk_size, (n) => { p.loaded = n; p.bar.style.width = `${p.file.size ? (n / p.file.size) * 100 : 100}%`; update(); }, () => false);
+          p.loaded = p.file.size; p.bar.style.width = '100%'; update();
+        } catch (e) { failed.push([p, e]); p.bar.parentElement.previousSibling.textContent = e.message; p.bar.parentElement.parentElement.parentElement.classList.add('bad'); }
+      });
+      state.publicUploading = false;
+      try { await api('POST', `/api/p/submissions/${sub.submission_id}/finish`, undefined, { 'X-Submission-Token': sub.token }); } catch { /* ignore */ }
+      const ok = picked.length - failed.length;
+      replace(card, h('div.success',
+        h('div.big', icon(ok ? 'check' : 'x')),
+        h('h1', ok ? 'Files sent!' : 'Upload failed'),
+        h('p.muted', { style: { marginTop: '6px' } }, ok ? `${ok} file${ok > 1 ? 's' : ''} delivered to ${info.owner}.` : 'Nothing could be uploaded.'),
+        failed.length ? h('div.error-box', { style: { marginTop: '14px', textAlign: 'left' } }, failed.map(([p, e]) => h('div', `${p.file.name}: ${e.message}`))) : null,
+        h('button.btn.lg', { style: { marginTop: '22px' }, onclick: () => publicDropPage(slug) }, 'Send more files')));
+    }
+  }
+}
+
+// ---------------------------------------------------------------- public: share page
+
+async function publicSharePage(token, key = '') {
+  const t = encodeURIComponent(token);
+  let info;
+  try {
+    info = await api('GET', `/api/p/shares/${t}${key ? `?k=${encodeURIComponent(key)}` : ''}`);
+  } catch (e) {
+    if (e.data && e.data.password_required) {
+      const pw = h('input.input', { type: 'password', placeholder: 'Password' });
+      const err = h('div.error-box.hidden');
+      const form = h('form.stack', { style: { marginTop: '18px' } }, pw, err, h('button.btn.primary.lg', { type: 'submit' }, 'Unlock'));
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        try {
+          const r = await api('POST', `/api/p/shares/${t}/unlock`, { password: pw.value });
+          try { sessionStorage.setItem(`share:${token}`, r.key); } catch { /* ignore */ }
+          publicSharePage(token, r.key);
+        } catch (ex) { err.textContent = ex.message; err.classList.remove('hidden'); }
+      });
+      publicFrame(h('div.card.public-card', h('div.row', h('span.ficon.folder', icon('lock')), h('h1.grow.ellipsis', e.data.name || 'Protected')),
+        h('p.from', 'This link is password-protected.'), form));
+      pw.focus();
+      return;
+    }
+    return publicFrame(h('div.card.public-card', h('div.empty', h('div.big', icon('share')), h('h2', 'Link unavailable'), h('p', e.message))));
+  }
+  document.title = `${info.name} · tossr`;
+  const q = key ? `?k=${encodeURIComponent(key)}` : '';
+  const fileUrl = (f) => `/api/p/shares/${t}/files/${f.id}${q}`;
+  const rows = info.files.map((f) => {
+    const canPreview = previewKind(f);
+    return h('div.pfile', fileIcon(f.name, f.mime),
+      h('div.grow', { style: { minWidth: 0 } }, h('div.label.ellipsis', { title: f.path || f.name }, f.path || f.name), h('div.small.faint', fmtSize(f.size))),
+      canPreview ? h('button.btn.ghost.icon.sm', { title: 'Preview', onclick: () => previewDialog(f, fileUrl(f)) }, icon('eye')) : null,
+      h('a.btn.sm', { href: fileUrl(f) }, icon('download'), h('span.hide-sm', 'Download')));
+  });
+  const single = info.type === 'file' && info.files[0];
+  const meta = [`Shared by ${info.owner}`, `${info.files.length} file${info.files.length !== 1 ? 's' : ''}`, fmtSize(info.total_size)];
+  if (info.expires_at) meta.push(timeLeft(info.expires_at));
+  if (info.downloads_left > 0) meta.push(`${info.downloads_left} download${info.downloads_left !== 1 ? 's' : ''} left`);
+  publicFrame(h('div.card.public-card',
+    h('div.row', single ? fileIcon(single.name, single.mime) : h('span.ficon.folder', icon('folder')), h('h1.grow', { style: { wordBreak: 'break-word' } }, info.name)),
+    h('p.from', meta.join(' · ')),
+    single && previewKind(single) === 'image' ? h('div.preview-box', { style: { marginTop: '18px' } }, h('img', { src: fileUrl(single) + (q ? '&' : '?') + 'inline=1', alt: single.name })) : null,
+    h('div.stack', { style: { marginTop: '18px' } },
+      single ? h('a.btn.primary.lg.block', { href: fileUrl(single) }, icon('download'), `Download · ${fmtSize(single.size)}`)
+        : [info.files.length > 1 ? h('a.btn.primary.lg.block', { href: `/api/p/shares/${t}/zip${q}` }, icon('download'), `Download all as zip · ${fmtSize(info.total_size)}`) : null,
+          info.files.length ? h('div.pfiles', rows) : h('p.muted', 'This folder is empty.')])));
+}
+
+// ---------------------------------------------------------------- boot
+
+(async () => {
+  try {
+    await loadStatus();
+  } catch (e) {
+    replace(app, h('div.auth', h('div.card', h('h2', 'Can’t reach the server'), h('p.muted', e.message))));
+    return;
+  }
+  // restore share password keys for this tab
+  const m = location.pathname.match(/^\/s\/([^/]+)/);
+  if (m) {
+    let k = '';
+    try { k = sessionStorage.getItem(`share:${decodeURIComponent(m[1])}`) || ''; } catch { /* ignore */ }
+    return publicSharePage(decodeURIComponent(m[1]), k);
+  }
+  route();
+})();
