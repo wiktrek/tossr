@@ -1,0 +1,323 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+type adminUser struct {
+	*User
+	Used     int64 `json:"used"`
+	Files    int64 `json:"files"`
+	Drops    int64 `json:"drops"`
+	Shares   int64 `json:"shares"`
+	Sessions int64 `json:"sessions"`
+}
+
+func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request, _ *User) error {
+	rows, err := a.db.Query(`SELECT `+userCols+`,
+		COALESCE((SELECT SUM(size) FROM files WHERE user_id=u.id),0),
+		(SELECT COUNT(*) FROM files WHERE user_id=u.id),
+		(SELECT COUNT(*) FROM drops WHERE user_id=u.id),
+		(SELECT COUNT(*) FROM shares WHERE user_id=u.id),
+		(SELECT COUNT(*) FROM sessions WHERE user_id=u.id AND expires_at > ?)
+		FROM users u ORDER BY u.created_at`, now())
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	out := []*adminUser{}
+	for rows.Next() {
+		au := &adminUser{}
+		if au.User, err = scanUser(rows, &au.Used, &au.Files, &au.Drops, &au.Shares, &au.Sessions); err != nil {
+			return err
+		}
+		out = append(out, au)
+	}
+	var total int64
+	for _, u := range out {
+		total += u.Used
+	}
+	return writeJSON(w, 200, map[string]any{"users": out, "settings": a.settings(), "disk": diskStats(a.cfg.DataDir), "total_used": total})
+}
+
+func (a *App) handleAdminCreateUser(w http.ResponseWriter, r *http.Request, _ *User) error {
+	var body NewUser
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	u, err := a.createUser(body)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, u)
+}
+
+func getUser(q querier, id string) (*User, error) {
+	u, err := scanUser(q.QueryRow(`SELECT `+userCols+` FROM users u WHERE u.id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errf(404, "user not found")
+	}
+	return u, err
+}
+
+// otherActiveAdmins counts enabled admins other than id.
+func otherActiveAdmins(q querier, id string) (int, error) {
+	var n int
+	err := q.QueryRow(`SELECT COUNT(*) FROM users WHERE is_admin=1 AND disabled=0 AND id<>?`, id).Scan(&n)
+	return n, err
+}
+
+func (a *App) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request, me *User) error {
+	var body struct {
+		Username           *string `json:"username"`
+		DisplayName        *string `json:"display_name"`
+		Email              *string `json:"email"`
+		Password           *string `json:"password"`
+		MustChangePassword *bool   `json:"must_change_password"`
+		IsAdmin            *bool   `json:"is_admin"`
+		Disabled           *bool   `json:"disabled"`
+		Quota              *int64  `json:"quota"`
+		Perms              *Perms  `json:"perms"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	u, err := getUser(tx, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	self := u.ID == me.ID
+	losesAdmin := (body.IsAdmin != nil && !*body.IsAdmin && u.IsAdmin) || (body.Disabled != nil && *body.Disabled && u.IsAdmin)
+	if self && body.Disabled != nil && *body.Disabled {
+		return errf(400, "you can't disable your own account")
+	}
+	if self && body.IsAdmin != nil && !*body.IsAdmin {
+		return errf(400, "you can't remove your own admin role")
+	}
+	if losesAdmin {
+		if n, err := otherActiveAdmins(tx, u.ID); err != nil {
+			return err
+		} else if n == 0 {
+			return errf(400, "this is the last active admin — promote someone else first")
+		}
+	}
+	if body.Username != nil && *body.Username != u.Username {
+		if err := validateUsername(*body.Username); err != nil {
+			return err
+		}
+		u.Username = *body.Username
+	}
+	dn, email := u.DisplayName, u.Email
+	if body.DisplayName != nil {
+		dn = *body.DisplayName
+	}
+	if body.Email != nil {
+		email = *body.Email
+	}
+	if u.DisplayName, u.Email, err = normalizeProfile(dn, email); err != nil {
+		return err
+	}
+	if body.MustChangePassword != nil {
+		u.MustChangePassword = *body.MustChangePassword
+	}
+	if body.IsAdmin != nil {
+		u.IsAdmin = *body.IsAdmin
+	}
+	if body.Disabled != nil {
+		u.Disabled = *body.Disabled
+	}
+	if body.Quota != nil {
+		u.Quota = max(0, *body.Quota)
+	}
+	if body.Perms != nil {
+		u.Perms = *body.Perms
+	}
+	if _, err := tx.Exec(`UPDATE users SET username=?, display_name=?, email=?, must_change_password=?, is_admin=?, disabled=?,
+		quota_bytes=?, can_upload=?, can_drops=?, can_share=? WHERE id=?`,
+		u.Username, u.DisplayName, u.Email, u.MustChangePassword, u.IsAdmin, u.Disabled, u.Quota,
+		u.Perms.Upload, u.Perms.Drops, u.Perms.Share, u.ID); err != nil {
+		return uniqueErr(err)
+	}
+	if body.Password != nil {
+		if err := validatePassword(*body.Password); err != nil {
+			return err
+		}
+		h, err := hashPassword(*body.Password)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE users SET password_hash=? WHERE id=?`, h, u.ID); err != nil {
+			return err
+		}
+	}
+	// a new password or disabling signs the user out everywhere (except the admin's own session)
+	if !self && (body.Password != nil || u.Disabled) {
+		if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, u.ID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return writeJSON(w, 200, u)
+}
+
+// POST /api/admin/users/{id}/reset-password — generates a temporary password
+// the user must change on next login.
+func (a *App) handleAdminResetPassword(w http.ResponseWriter, r *http.Request, me *User) error {
+	u, err := getUser(a.db, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if u.ID == me.ID {
+		return errf(400, "change your own password in Settings")
+	}
+	pw := randString(4) + "-" + randString(4) + "-" + randString(4)
+	h, err := hashPassword(pw)
+	if err != nil {
+		return err
+	}
+	if _, err := a.db.Exec(`UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?`, h, u.ID); err != nil {
+		return err
+	}
+	_, _ = a.db.Exec(`DELETE FROM sessions WHERE user_id=?`, u.ID)
+	return writeJSON(w, 200, map[string]any{"password": pw})
+}
+
+func (a *App) handleAdminUserSessions(w http.ResponseWriter, r *http.Request, _ *User) error {
+	s, err := a.listSessions(r, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, s)
+}
+
+func (a *App) handleAdminRevokeSessions(w http.ResponseWriter, r *http.Request, me *User) error {
+	q := `DELETE FROM sessions WHERE user_id=?`
+	args := []any{r.PathValue("id")}
+	if c, err := r.Cookie(sessionCookie); err == nil && r.PathValue("id") == me.ID {
+		q += ` AND token_hash<>?` // keep the admin's current session
+		args = append(args, hashToken(c.Value))
+	}
+	res, err := a.db.Exec(q, args...)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	return writeJSON(w, 200, map[string]any{"ok": true, "revoked": n})
+}
+
+func (a *App) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request, me *User) error {
+	id := r.PathValue("id")
+	if id == me.ID {
+		return errf(400, "you can't delete yourself")
+	}
+	u, err := getUser(a.db, id)
+	if err != nil {
+		return err
+	}
+	if u.IsAdmin {
+		if n, err := otherActiveAdmins(a.db, id); err != nil {
+			return err
+		} else if n == 0 {
+			return errf(400, "you can't delete the last active admin")
+		}
+	}
+	rows, err := a.db.Query(`SELECT id FROM files WHERE user_id=?`, id)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var fid string
+		_ = rows.Scan(&fid)
+		ids = append(ids, fid)
+	}
+	rows.Close()
+	if _, err := a.db.Exec(`DELETE FROM users WHERE id=?`, id); err != nil {
+		return err
+	}
+	a.removeBlobs(ids)
+	return writeJSON(w, 200, map[string]any{"ok": true, "deleted_files": len(ids)})
+}
+
+// ---------- background cleanup ----------
+
+func (a *App) janitor(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	a.cleanup()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			a.cleanup()
+		}
+	}
+}
+
+func (a *App) cleanup() {
+	day := now() - 24*3600
+	exec := func(q string, args ...any) {
+		if _, err := a.db.Exec(q, args...); err != nil {
+			log.Printf("cleanup: %v", err)
+		}
+	}
+	exec(`DELETE FROM sessions WHERE expires_at < ?`, now())
+	exec(`DELETE FROM uploads WHERE created_at < ?`, day-6*24*3600) // abandoned for a week
+	// empty, abandoned drop submissions free up their slot (and their empty folder)
+	rows, err := a.db.Query(`SELECT id, COALESCE(folder_id,'') FROM submissions WHERE file_count=0 AND created_at < ?
+		AND NOT EXISTS (SELECT 1 FROM uploads WHERE submission_id=submissions.id AND created_at >= ?)`, day, day)
+	if err == nil {
+		type pair struct{ id, folder string }
+		var stale []pair
+		for rows.Next() {
+			var p pair
+			_ = rows.Scan(&p.id, &p.folder)
+			stale = append(stale, p)
+		}
+		rows.Close()
+		for _, p := range stale {
+			exec(`DELETE FROM submissions WHERE id=?`, p.id)
+			if p.folder != "" {
+				exec(`DELETE FROM folders WHERE id=? AND NOT EXISTS (SELECT 1 FROM files WHERE folder_id=?)
+					AND NOT EXISTS (SELECT 1 FROM folders WHERE parent_id=?)
+					AND NOT EXISTS (SELECT 1 FROM drops WHERE folder_id=?)`, p.folder, p.folder, p.folder, p.folder)
+			}
+		}
+	}
+	// orphaned blobs (e.g. crash between rename and commit) and temp files
+	cutoff := time.Now().Add(-2 * time.Hour)
+	sweep := func(dir, table string) {
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil || info.ModTime().After(cutoff) {
+				return nil
+			}
+			var n int
+			if err := a.db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE id=?`, d.Name()).Scan(&n); err == nil && n == 0 {
+				_ = os.Remove(p)
+			}
+			return nil
+		})
+	}
+	sweep(a.filesDir, "files")
+	sweep(a.tmpDir, "uploads")
+}
