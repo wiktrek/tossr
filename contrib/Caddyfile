@@ -1,0 +1,4 @@
+# Caddy gets you automatic HTTPS. Run tossr with TOSSR_TRUST_PROXY=true.
+files.example.com {
+	reverse_proxy 127.0.0.1:8080
+}

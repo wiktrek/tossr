@@ -1,0 +1,27 @@
+# systemd unit for a bare-metal install.
+#   sudo useradd --system --home /var/lib/tossr --create-home tossr
+#   sudo install -m755 tossr /usr/local/bin/tossr
+#   sudo cp contrib/tossr.service /etc/systemd/system/ && sudo systemctl enable --now tossr
+[Unit]
+Description=tossr file storage
+After=network.target
+
+[Service]
+User=tossr
+Group=tossr
+ExecStart=/usr/local/bin/tossr
+Environment=TOSSR_DATA=/var/lib/tossr
+Environment=TOSSR_ADDR=127.0.0.1:8080
+#Environment=TOSSR_BASE_URL=https://files.example.com
+#Environment=TOSSR_TRUST_PROXY=true
+# put TOSSR_ENCRYPTION_KEY=... in this file (chmod 600), outside the data dir
+EnvironmentFile=-/etc/tossr/env
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/tossr
+
+[Install]
+WantedBy=multi-user.target
