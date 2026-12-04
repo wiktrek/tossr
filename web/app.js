@@ -23,6 +23,8 @@ const ICONS = {
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>',
   monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   folderPlus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13h6"/>',
   inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
@@ -609,12 +611,42 @@ function ensureShell() {
       h('div.userbox',
         h('span.avatar', initial(u)),
         h('div.grow.who', h('div.ellipsis', { style: { fontWeight: 600 } }, displayName(u)), h('div.small.faint', u.is_admin ? 'Admin' : 'Member')),
+        themeButton(),
         h('button.btn.ghost.icon.sm', { title: 'Log out', onclick: logout }, icon('logout')))),
     main);
   replace(app, root);
   shell = { root, main, usage };
   renderUsage();
   return shell;
+}
+
+// ---------- theme
+
+const THEMES = [['system', 'monitor', 'System'], ['light', 'sun', 'Light'], ['dark', 'moon', 'Dark']];
+const themeMode = () => (window.tossrTheme ? window.tossrTheme.get() : 'system');
+
+function themeButton() {
+  const btn = h('button.btn.ghost.icon.sm');
+  const sync = () => {
+    const [, ic, label] = THEMES.find(([m]) => m === themeMode()) || THEMES[0];
+    replace(btn, icon(ic));
+    btn.title = `Theme: ${label}`;
+  };
+  btn.addEventListener('click', () => {
+    const i = THEMES.findIndex(([m]) => m === themeMode());
+    window.tossrTheme.set(THEMES[(i + 1) % THEMES.length][0]);
+    sync();
+  });
+  sync();
+  return btn;
+}
+
+function themePicker() {
+  const seg = h('div.segmented', THEMES.map(([m, ic, label]) => h('label',
+    h('input', { type: 'radio', name: 'theme', value: m, checked: m === themeMode() }),
+    h('span', icon(ic), label))));
+  seg.addEventListener('change', (e) => { window.tossrTheme.set(e.target.value); shell = null; route(); });
+  return seg;
 }
 
 function renderUsage() {
@@ -1224,6 +1256,7 @@ async function settingsPage() {
         h('div.small.muted', u.quota ? `${fmtSize(u.used)} of ${fmtSize(u.quota)}` : `${fmtSize(u.used)} used`)),
         h('div.row.wrap', { style: { gap: '5px' } }, permBadges(u))),
       h('div.card.pad.stack', h('h2', 'Profile'), profile),
+      h('div.card.pad.stack', h('h2', 'Appearance'), themePicker()),
       h('div.card.pad.stack', h('h2', 'Password'), pwForm),
       h('div.card.pad', h('h2', { style: { marginBottom: '4px' } }, 'Signed-in devices'), sessList),
       h('p.small.faint', `wrzuta ${state.version}`)));
