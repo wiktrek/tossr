@@ -1,0 +1,510 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"net/mail"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+const sessionCookie = "tossr_session"
+
+type User struct {
+	ID                 string `json:"id"`
+	Username           string `json:"username"`
+	DisplayName        string `json:"display_name"`
+	Email              string `json:"email"`
+	IsAdmin            bool   `json:"is_admin"`
+	Disabled           bool   `json:"disabled"`
+	MustChangePassword bool   `json:"must_change_password"`
+	Quota              int64  `json:"quota"`
+	Perms              Perms  `json:"perms"`
+	CreatedAt          int64  `json:"created_at"`
+	LastLoginAt        int64  `json:"last_login_at"`
+}
+
+// can reports whether the user has a permission; admins can do everything.
+func (u *User) can(p string) bool {
+	if u.IsAdmin {
+		return true
+	}
+	switch p {
+	case "upload":
+		return u.Perms.Upload
+	case "drops":
+		return u.Perms.Drops
+	case "share":
+		return u.Perms.Share
+	}
+	return false
+}
+
+func requirePerm(u *User, p string) error {
+	if u.can(p) {
+		return nil
+	}
+	msg := map[string]string{
+		"upload": "your account isn't allowed to upload files",
+		"drops":  "your account isn't allowed to create drops",
+		"share":  "your account isn't allowed to create share links",
+	}[p]
+	return errf(403, "%s — ask an administrator", msg)
+}
+
+const userCols = `u.id, u.username, u.display_name, u.email, u.is_admin, u.disabled, u.must_change_password,
+	u.quota_bytes, u.can_upload, u.can_drops, u.can_share, u.created_at, u.last_login_at`
+
+func scanUser(s interface{ Scan(...any) error }, extra ...any) (*User, error) {
+	u := &User{}
+	dst := []any{&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.IsAdmin, &u.Disabled, &u.MustChangePassword,
+		&u.Quota, &u.Perms.Upload, &u.Perms.Drops, &u.Perms.Share, &u.CreatedAt, &u.LastLoginAt}
+	return u, s.Scan(append(dst, extra...)...)
+}
+
+type ctxKey struct{}
+
+func userFrom(r *http.Request) *User {
+	u, _ := r.Context().Value(ctxKey{}).(*User)
+	return u
+}
+
+var usernameRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{2,32}$`)
+
+func validateUsername(username string) error {
+	if !usernameRe.MatchString(username) {
+		return errf(400, "username must be 2–32 characters: letters, digits, . _ -")
+	}
+	return nil
+}
+
+func validatePassword(password string) error {
+	if len(password) < 8 {
+		return errf(400, "password must be at least 8 characters")
+	}
+	if len(password) > 72 {
+		return errf(400, "password must be at most 72 characters")
+	}
+	return nil
+}
+
+func normalizeProfile(displayName, email string) (string, string, error) {
+	displayName = strings.TrimSpace(displayName)
+	email = strings.TrimSpace(email)
+	if len(displayName) > 80 {
+		return "", "", errf(400, "display name is too long")
+	}
+	if email != "" {
+		addr, err := mail.ParseAddress(email)
+		if err != nil || addr.Address != email || len(email) > 200 {
+			return "", "", errf(400, "invalid email address")
+		}
+	}
+	return displayName, email, nil
+}
+
+type NewUser struct {
+	Username           string `json:"username"`
+	Password           string `json:"password"`
+	DisplayName        string `json:"display_name"`
+	Email              string `json:"email"`
+	IsAdmin            bool   `json:"is_admin"`
+	Quota              int64  `json:"quota"`
+	Perms              *Perms `json:"perms"`
+	MustChangePassword bool   `json:"must_change_password"`
+}
+
+func uniqueErr(err error) error {
+	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
+		if strings.Contains(err.Error(), "email") {
+			return errf(409, "that email is already used by another account")
+		}
+		return errf(409, "username is taken")
+	}
+	return err
+}
+
+func (a *App) createUser(n NewUser) (*User, error) {
+	n.Username = strings.TrimSpace(n.Username)
+	if err := validateUsername(n.Username); err != nil {
+		return nil, err
+	}
+	if err := validatePassword(n.Password); err != nil {
+		return nil, err
+	}
+	dn, email, err := normalizeProfile(n.DisplayName, n.Email)
+	if err != nil {
+		return nil, err
+	}
+	hash, err := hashPassword(n.Password)
+	if err != nil {
+		return nil, err
+	}
+	perms := a.settings().DefaultPerms
+	if n.Perms != nil {
+		perms = *n.Perms
+	}
+	u := &User{ID: newID(), Username: n.Username, DisplayName: dn, Email: email, IsAdmin: n.IsAdmin,
+		Quota: max(0, n.Quota), Perms: perms, MustChangePassword: n.MustChangePassword, CreatedAt: now()}
+	_, err = a.db.Exec(`INSERT INTO users(id, username, password_hash, display_name, email, is_admin, quota_bytes,
+		can_upload, can_drops, can_share, must_change_password, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		u.ID, u.Username, hash, u.DisplayName, u.Email, u.IsAdmin, u.Quota,
+		perms.Upload, perms.Drops, perms.Share, u.MustChangePassword, u.CreatedAt)
+	if err != nil {
+		return nil, uniqueErr(err)
+	}
+	return u, nil
+}
+
+func (a *App) userCount() (int, error) {
+	var n int
+	err := a.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	return n, err
+}
+
+func (a *App) sessionUser(r *http.Request) (*User, error) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || c.Value == "" {
+		return nil, nil
+	}
+	var lastSeen int64
+	th := hashToken(c.Value)
+	u, err := scanUser(a.db.QueryRow(`SELECT `+userCols+`, s.last_seen_at
+		FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash=? AND s.expires_at > ? AND u.disabled = 0`, th, now()), &lastSeen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err == nil && now()-lastSeen > 300 {
+		_, _ = a.db.Exec(`UPDATE sessions SET last_seen_at=?, ip=? WHERE token_hash=?`, now(), a.clientIP(r), th)
+	}
+	return u, err
+}
+
+func (a *App) isSecure(r *http.Request) bool {
+	return a.cfg.SecureCookie || r.TLS != nil ||
+		strings.HasPrefix(a.settings().BaseURL, "https://") ||
+		(a.cfg.TrustProxy && r.Header.Get("X-Forwarded-Proto") == "https")
+}
+
+func (a *App) startSession(w http.ResponseWriter, r *http.Request, userID string) error {
+	tok := randToken(32)
+	exp := time.Now().Add(time.Duration(a.settings().SessionDays) * 24 * time.Hour)
+	ua := r.UserAgent()
+	if len(ua) > 300 {
+		ua = ua[:300]
+	}
+	if _, err := a.db.Exec(`INSERT INTO sessions(token_hash, user_id, expires_at, created_at, last_seen_at, ip, user_agent) VALUES(?,?,?,?,?,?,?)`,
+		hashToken(tok), userID, exp.Unix(), now(), now(), a.clientIP(r), ua); err != nil {
+		return err
+	}
+	_, _ = a.db.Exec(`UPDATE users SET last_login_at=? WHERE id=?`, now(), userID)
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: tok, Path: "/", Expires: exp,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: a.isSecure(r),
+	})
+	return nil
+}
+
+type userHandler func(w http.ResponseWriter, r *http.Request, u *User) error
+
+func (a *App) authedOpts(fn userHandler, allowPendingPassword bool) http.HandlerFunc {
+	return a.h(func(w http.ResponseWriter, r *http.Request) error {
+		u, err := a.sessionUser(r)
+		if err != nil {
+			return err
+		}
+		if u == nil {
+			return errf(401, "not logged in")
+		}
+		if u.MustChangePassword && !allowPendingPassword {
+			return &apiError{Code: 403, Msg: "you need to change your password first", Data: map[string]any{"must_change_password": true}}
+		}
+		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, u))
+		return fn(w, r, u)
+	})
+}
+
+// authed wraps a handler that requires a logged-in user (who has set their own password).
+func (a *App) authed(fn userHandler) http.HandlerFunc { return a.authedOpts(fn, false) }
+
+func (a *App) admin(fn userHandler) http.HandlerFunc {
+	return a.authed(func(w http.ResponseWriter, r *http.Request, u *User) error {
+		if !u.IsAdmin {
+			return errf(403, "admin only")
+		}
+		return fn(w, r, u)
+	})
+}
+
+// ---------- handlers ----------
+
+func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) error {
+	n, err := a.userCount()
+	if err != nil {
+		return err
+	}
+	u, err := a.sessionUser(r)
+	if err != nil {
+		return err
+	}
+	st := a.settings()
+	resp := map[string]any{
+		"setup_needed":     n == 0,
+		"signup":           st.Signup,
+		"base_url":         st.BaseURL,
+		"chunk_size":       st.ChunkSize,
+		"parallel_uploads": st.ParallelUploads,
+		"version":          version,
+		"user":             nil,
+	}
+	if u != nil {
+		usage, err := a.usage(u.ID)
+		if err != nil {
+			return err
+		}
+		resp["user"] = struct {
+			*User
+			Used int64 `json:"used"`
+		}{u, usage}
+	}
+	return writeJSON(w, 200, resp)
+}
+
+type credentials struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) error {
+	var c NewUser
+	if err := readJSON(w, r, &c); err != nil {
+		return err
+	}
+	n, err := a.userCount()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return errf(409, "already set up")
+	}
+	u, err := a.createUser(NewUser{Username: c.Username, Password: c.Password, DisplayName: c.DisplayName, Email: c.Email,
+		IsAdmin: true, Perms: &Perms{true, true, true}})
+	if err != nil {
+		return err
+	}
+	if err := a.startSession(w, r, u.ID); err != nil {
+		return err
+	}
+	return writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (a *App) handleSignup(w http.ResponseWriter, r *http.Request) error {
+	st := a.settings()
+	if !st.Signup {
+		return errf(403, "sign-up is disabled")
+	}
+	if !a.loginRL.allow("signup:" + a.clientIP(r)) {
+		return errf(429, "too many attempts, try again later")
+	}
+	var c NewUser
+	if err := readJSON(w, r, &c); err != nil {
+		return err
+	}
+	u, err := a.createUser(NewUser{Username: c.Username, Password: c.Password, DisplayName: c.DisplayName, Email: c.Email,
+		Quota: st.DefaultQuota})
+	if err != nil {
+		return err
+	}
+	if err := a.startSession(w, r, u.ID); err != nil {
+		return err
+	}
+	return writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) error {
+	rlKey := "login:" + a.clientIP(r)
+	if a.loginRL.exceeded(rlKey) {
+		return errf(429, "too many attempts, try again later")
+	}
+	var c credentials
+	if err := readJSON(w, r, &c); err != nil {
+		return err
+	}
+	login := strings.TrimSpace(c.Username)
+	var id, hash string
+	var disabled bool
+	err := a.db.QueryRow(`SELECT id, password_hash, disabled FROM users WHERE username=? OR (email<>'' AND email=? COLLATE NOCASE)
+		ORDER BY username=? DESC LIMIT 1`, login, login, login).Scan(&id, &hash, &disabled)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if !checkPassword(hash, c.Password) {
+		a.loginRL.allow(rlKey)
+		// constant-ish time for unknown users
+		if hash == "" {
+			checkPassword(dummyHash(), c.Password)
+		}
+		return errf(401, "wrong username or password")
+	}
+	if disabled {
+		return errf(403, "this account has been disabled — contact an administrator")
+	}
+	if err := a.startSession(w, r, id); err != nil {
+		return err
+	}
+	return writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+var dummyHash = sync.OnceValue(func() string {
+	h, _ := hashPassword(randToken(16))
+	return h
+})
+
+func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) error {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		_, _ = a.db.Exec(`DELETE FROM sessions WHERE token_hash=?`, hashToken(c.Value))
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	return writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request, u *User) error {
+	var body struct {
+		Current string `json:"current"`
+		New     string `json:"new"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	var hash string
+	if err := a.db.QueryRow(`SELECT password_hash FROM users WHERE id=?`, u.ID).Scan(&hash); err != nil {
+		return err
+	}
+	if !checkPassword(hash, body.Current) {
+		return errf(400, "current password is wrong")
+	}
+	if err := validatePassword(body.New); err != nil {
+		return err
+	}
+	if body.New == body.Current {
+		return errf(400, "choose a password different from the current one")
+	}
+	nh, err := hashPassword(body.New)
+	if err != nil {
+		return err
+	}
+	if _, err := a.db.Exec(`UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?`, nh, u.ID); err != nil {
+		return err
+	}
+	// log out other sessions
+	c, _ := r.Cookie(sessionCookie)
+	if _, err = a.db.Exec(`DELETE FROM sessions WHERE user_id=? AND token_hash<>?`, u.ID, hashToken(c.Value)); err != nil {
+		return err
+	}
+	return writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// PATCH /api/me — users edit their own profile.
+func (a *App) handleUpdateMe(w http.ResponseWriter, r *http.Request, u *User) error {
+	var body struct {
+		DisplayName string `json:"display_name"`
+		Email       string `json:"email"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	dn, email, err := normalizeProfile(body.DisplayName, body.Email)
+	if err != nil {
+		return err
+	}
+	if _, err := a.db.Exec(`UPDATE users SET display_name=?, email=? WHERE id=?`, dn, email, u.ID); err != nil {
+		return uniqueErr(err)
+	}
+	return writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+type Session struct {
+	ID         string `json:"id"`
+	IP         string `json:"ip"`
+	UserAgent  string `json:"user_agent"`
+	CreatedAt  int64  `json:"created_at"`
+	LastSeenAt int64  `json:"last_seen_at"`
+	Current    bool   `json:"current"`
+}
+
+func (a *App) listSessions(r *http.Request, userID string) ([]*Session, error) {
+	cur := ""
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		cur = hashToken(c.Value)
+	}
+	rows, err := a.db.Query(`SELECT token_hash, ip, user_agent, created_at, last_seen_at FROM sessions
+		WHERE user_id=? AND expires_at > ? ORDER BY last_seen_at DESC`, userID, now())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Session{}
+	for rows.Next() {
+		s := &Session{}
+		if err := rows.Scan(&s.ID, &s.IP, &s.UserAgent, &s.CreatedAt, &s.LastSeenAt); err != nil {
+			return nil, err
+		}
+		s.Current = s.ID == cur
+		s.ID = s.ID[:24] // enough to identify, never usable as a credential
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (a *App) handleMySessions(w http.ResponseWriter, r *http.Request, u *User) error {
+	s, err := a.listSessions(r, u.ID)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, s)
+}
+
+func (a *App) handleRevokeMySession(w http.ResponseWriter, r *http.Request, u *User) error {
+	id := r.PathValue("id")
+	if len(id) < 24 {
+		return errNotFound
+	}
+	if _, err := a.db.Exec(`DELETE FROM sessions WHERE user_id=? AND substr(token_hash,1,24)=?`, u.ID, id); err != nil {
+		return err
+	}
+	return writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (a *App) usage(userID string) (int64, error) {
+	var used int64
+	err := a.db.QueryRow(`SELECT COALESCE((SELECT SUM(size) FROM files WHERE user_id=?),0) +
+		COALESCE((SELECT SUM(size) FROM uploads WHERE user_id=?),0)`, userID, userID).Scan(&used)
+	return used, err
+}
+
+// checkQuota verifies that `extra` more bytes fit into the user's quota.
+func checkQuota(q querier, userID string, extra int64) error {
+	var quota, used int64
+	err := q.QueryRow(`SELECT quota_bytes,
+		COALESCE((SELECT SUM(size) FROM files WHERE user_id=users.id),0) +
+		COALESCE((SELECT SUM(size) FROM uploads WHERE user_id=users.id),0)
+		FROM users WHERE id=?`, userID).Scan(&quota, &used)
+	if err != nil {
+		return err
+	}
+	if quota > 0 && used+extra > quota {
+		return errf(413, "not enough storage space")
+	}
+	return nil
+}
+
+// ownerActive reports whether a user exists, isn't disabled and has permission p.
+func ownerActive(q querier, userID, p string) bool {
+	u, err := scanUser(q.QueryRow(`SELECT `+userCols+` FROM users u WHERE u.id=?`, userID))
+	return err == nil && !u.Disabled && u.can(p)
+}
