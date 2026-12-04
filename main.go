@@ -1,0 +1,315 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+//go:embed web
+var webFS embed.FS
+
+var version = "dev"
+
+type Config struct {
+	Addr         string
+	DataDir      string
+	BaseURL      string
+	AllowSignup  bool
+	TrustProxy   bool
+	ChunkSize    int64
+	MaxFileSize  int64 // hard cap per file, 0 = unlimited
+	DefaultQuota int64 // quota for newly created users, 0 = unlimited
+	SecureCookie bool
+	TLSCert      string
+	TLSKey       string
+}
+
+type App struct {
+	cfg       Config
+	db        *sql.DB
+	filesDir  string
+	tmpDir    string
+	secret    []byte
+	masterKey []byte
+	loginRL   *rateLimiter
+	publicRL  *rateLimiter
+	webAssets map[string]asset
+	store     settingsStore
+}
+
+func loadConfig() Config {
+	c := Config{
+		Addr:         env("TOSSR_ADDR", ":8080"),
+		DataDir:      env("TOSSR_DATA", "./data"),
+		BaseURL:      strings.TrimRight(env("TOSSR_BASE_URL", ""), "/"),
+		AllowSignup:  envBool("TOSSR_SIGNUP", false),
+		TrustProxy:   envBool("TOSSR_TRUST_PROXY", false),
+		SecureCookie: envBool("TOSSR_SECURE_COOKIE", false),
+		TLSCert:      env("TOSSR_TLS_CERT", ""),
+		TLSKey:       env("TOSSR_TLS_KEY", ""),
+	}
+	var err error
+	if c.ChunkSize, err = parseSize(env("TOSSR_CHUNK_SIZE", "8MB")); err != nil || c.ChunkSize < 256*1024 {
+		log.Fatalf("invalid TOSSR_CHUNK_SIZE")
+	}
+	if c.MaxFileSize, err = parseSize(env("TOSSR_MAX_FILE_SIZE", "0")); err != nil {
+		log.Fatalf("invalid TOSSR_MAX_FILE_SIZE: %v", err)
+	}
+	if c.DefaultQuota, err = parseSize(env("TOSSR_DEFAULT_QUOTA", "0")); err != nil {
+		log.Fatalf("invalid TOSSR_DEFAULT_QUOTA: %v", err)
+	}
+	return c
+}
+
+func newApp(cfg Config) (*App, error) {
+	a := &App{
+		cfg:      cfg,
+		filesDir: filepath.Join(cfg.DataDir, "files"),
+		tmpDir:   filepath.Join(cfg.DataDir, "tmp"),
+		loginRL:  newRateLimiter(10, 10*time.Minute),
+		publicRL: newRateLimiter(60, 10*time.Minute),
+	}
+	for _, d := range []string{cfg.DataDir, a.filesDir, a.tmpDir} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			return nil, err
+		}
+	}
+	db, err := openDB(filepath.Join(cfg.DataDir, "tossr.db"))
+	if err != nil {
+		return nil, err
+	}
+	a.db = db
+	if a.masterKey, err = loadMasterKey(filepath.Join(cfg.DataDir, "master.key")); err != nil {
+		return nil, err
+	}
+	if a.secret, err = loadSecret(filepath.Join(cfg.DataDir, "secret.key")); err != nil {
+		return nil, err
+	}
+	if err := a.loadSettings(); err != nil {
+		return nil, err
+	}
+	if err := a.loadAssets(); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func loadSecret(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if err == nil && len(b) >= 32 {
+		return b, nil
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	b = make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return nil, err
+	}
+	return b, os.WriteFile(path, b, 0o600)
+}
+
+func main() {
+	args := os.Args[1:]
+	if len(args) > 0 && args[0] != "serve" {
+		os.Exit(runCLI(args))
+	}
+	cfg := loadConfig()
+	a, err := newApp(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           a.routes(),
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go a.janitor(ctx)
+	go func() {
+		log.Printf("tossr %s listening on %s (data: %s)", version, cfg.Addr, cfg.DataDir)
+		var err error
+		if cfg.TLSCert != "" && cfg.TLSKey != "" {
+			srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+			err = srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
+		} else {
+			err = srv.ListenAndServe()
+		}
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+	}()
+	<-ctx.Done()
+	log.Println("shutting down…")
+	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(sctx)
+	_ = a.db.Close()
+}
+
+func runCLI(args []string) int {
+	usage := func() int {
+		fmt.Fprint(os.Stderr, `tossr — self-hosted file storage & drop links
+
+Usage:
+  tossr [serve]                     start the server
+  tossr user list                   list users
+  tossr user add <name> [--admin]   create a user (prints a generated password)
+  tossr user passwd <name>          reset a user's password (prints a temporary one)
+  tossr user admin <name> on|off    grant / revoke admin
+  tossr user enable|disable <name>  unlock / lock an account
+  tossr healthcheck                 exit 0 if the server answers (for Docker)
+  tossr version
+
+Configuration is done with environment variables, see README.md.
+`)
+		return 2
+	}
+	if args[0] == "version" {
+		fmt.Println(version)
+		return 0
+	}
+	if args[0] == "healthcheck" {
+		return healthcheck()
+	}
+	if args[0] != "user" || len(args) < 2 {
+		return usage()
+	}
+	a, err := newApp(loadConfig())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer a.db.Close()
+	fail := func(err error) int { fmt.Fprintln(os.Stderr, "error:", err); return 1 }
+	switch args[1] {
+	case "list":
+		rows, err := a.db.Query(`SELECT username, is_admin, quota_bytes, disabled FROM users ORDER BY created_at`)
+		if err != nil {
+			return fail(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			var admin bool
+			var quota int64
+			var disabled bool
+			_ = rows.Scan(&name, &admin, &quota, &disabled)
+			role := "user"
+			if admin {
+				role = "admin"
+			}
+			q := "unlimited"
+			if quota > 0 {
+				q = formatSize(quota)
+			}
+			state := ""
+			if disabled {
+				state = " (disabled)"
+			}
+			fmt.Printf("%-24s %-6s quota=%s%s\n", name, role, q, state)
+		}
+		return 0
+	case "add":
+		if len(args) < 3 {
+			return usage()
+		}
+		admin := len(args) > 3 && args[3] == "--admin"
+		pw := randToken(12)
+		st := a.settings()
+		perms := st.DefaultPerms
+		if _, err := a.createUser(NewUser{Username: args[2], Password: pw, IsAdmin: admin, Quota: st.DefaultQuota, Perms: &perms, MustChangePassword: true}); err != nil {
+			return fail(err)
+		}
+		fmt.Printf("created %s\ntemporary password: %s (must be changed at first login)\n", args[2], pw)
+		return 0
+	case "passwd":
+		if len(args) < 3 {
+			return usage()
+		}
+		pw := randToken(12)
+		hash, _ := hashPassword(pw)
+		res, err := a.db.Exec(`UPDATE users SET password_hash=?, must_change_password=1, disabled=0 WHERE username=?`, hash, args[2])
+		if err != nil {
+			return fail(err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fail(errors.New("no such user"))
+		}
+		_, _ = a.db.Exec(`DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)`, args[2])
+		fmt.Printf("temporary password for %s: %s (must be changed at next login; account re-enabled)\n", args[2], pw)
+		return 0
+	case "enable", "disable":
+		if len(args) < 3 {
+			return usage()
+		}
+		res, err := a.db.Exec(`UPDATE users SET disabled=? WHERE username=?`, args[1] == "disable", args[2])
+		if err != nil {
+			return fail(err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fail(errors.New("no such user"))
+		}
+		if args[1] == "disable" {
+			_, _ = a.db.Exec(`DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)`, args[2])
+		}
+		fmt.Println("ok")
+		return 0
+	case "admin":
+		if len(args) < 4 {
+			return usage()
+		}
+		res, err := a.db.Exec(`UPDATE users SET is_admin=? WHERE username=?`, args[3] == "on", args[2])
+		if err != nil {
+			return fail(err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fail(errors.New("no such user"))
+		}
+		fmt.Println("ok")
+		return 0
+	}
+	return usage()
+}
+
+// healthcheck pings the local server; used by Docker's HEALTHCHECK (distroless has no curl).
+func healthcheck() int {
+	addr := env("TOSSR_ADDR", ":8080")
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	} else if host, port, err := net.SplitHostPort(addr); err == nil && (host == "0.0.0.0" || host == "::" || host == "") {
+		addr = net.JoinHostPort("127.0.0.1", port)
+	}
+	scheme := "http"
+	c := http.Client{Timeout: 3 * time.Second}
+	if env("TOSSR_TLS_CERT", "") != "" {
+		scheme = "https" // local self-check only; the certificate is for the public name
+		c.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	}
+	res, err := c.Get(scheme + "://" + addr + "/healthz")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		return 1
+	}
+	return 0
+}

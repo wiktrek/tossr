@@ -1,0 +1,188 @@
+package main
+
+import (
+	"database/sql"
+	"fmt"
+	"net/url"
+
+	_ "modernc.org/sqlite"
+)
+
+const schema = `
+CREATE TABLE IF NOT EXISTS users (
+	id            TEXT PRIMARY KEY,
+	username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	password_hash TEXT NOT NULL,
+	is_admin      INTEGER NOT NULL DEFAULT 0,
+	quota_bytes   INTEGER NOT NULL DEFAULT 0,
+	created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+	token_hash TEXT PRIMARY KEY,
+	user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	expires_at INTEGER NOT NULL,
+	created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS folders (
+	id         TEXT PRIMARY KEY,
+	user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	parent_id  TEXT REFERENCES folders(id) ON DELETE CASCADE,
+	name       TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS folders_parent ON folders(user_id, parent_id);
+
+CREATE TABLE IF NOT EXISTS drops (
+	id              TEXT PRIMARY KEY,
+	user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	slug            TEXT NOT NULL UNIQUE,
+	title           TEXT NOT NULL,
+	description     TEXT NOT NULL DEFAULT '',
+	folder_id       TEXT REFERENCES folders(id) ON DELETE SET NULL,
+	password_hash   TEXT NOT NULL DEFAULT '',
+	expires_at      INTEGER NOT NULL DEFAULT 0,
+	max_file_size   INTEGER NOT NULL DEFAULT 0,
+	max_files       INTEGER NOT NULL DEFAULT 0,
+	max_submissions INTEGER NOT NULL DEFAULT 0,
+	max_total_size  INTEGER NOT NULL DEFAULT 0,
+	allowed_types   TEXT NOT NULL DEFAULT '',
+	require_name    INTEGER NOT NULL DEFAULT 0,
+	require_email   INTEGER NOT NULL DEFAULT 0,
+	allow_message   INTEGER NOT NULL DEFAULT 1,
+	subfolders      INTEGER NOT NULL DEFAULT 1,
+	active          INTEGER NOT NULL DEFAULT 1,
+	created_at      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS submissions (
+	id         TEXT PRIMARY KEY,
+	drop_id    TEXT NOT NULL REFERENCES drops(id) ON DELETE CASCADE,
+	token_hash TEXT NOT NULL,
+	folder_id  TEXT REFERENCES folders(id) ON DELETE SET NULL,
+	name       TEXT NOT NULL DEFAULT '',
+	email      TEXT NOT NULL DEFAULT '',
+	message    TEXT NOT NULL DEFAULT '',
+	ip         TEXT NOT NULL DEFAULT '',
+	status     TEXT NOT NULL DEFAULT 'pending',
+	file_count INTEGER NOT NULL DEFAULT 0,
+	total_size INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS submissions_drop ON submissions(drop_id);
+
+CREATE TABLE IF NOT EXISTS files (
+	id            TEXT PRIMARY KEY,
+	user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	folder_id     TEXT REFERENCES folders(id) ON DELETE CASCADE,
+	name          TEXT NOT NULL,
+	size          INTEGER NOT NULL,
+	mime          TEXT NOT NULL DEFAULT 'application/octet-stream',
+	drop_id       TEXT REFERENCES drops(id) ON DELETE SET NULL,
+	submission_id TEXT REFERENCES submissions(id) ON DELETE SET NULL,
+	created_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS files_folder ON files(user_id, folder_id);
+CREATE INDEX IF NOT EXISTS files_submission ON files(submission_id);
+
+CREATE TABLE IF NOT EXISTS uploads (
+	id            TEXT PRIMARY KEY,
+	token_hash    TEXT NOT NULL,
+	user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	folder_id     TEXT REFERENCES folders(id) ON DELETE SET NULL,
+	drop_id       TEXT REFERENCES drops(id) ON DELETE CASCADE,
+	submission_id TEXT REFERENCES submissions(id) ON DELETE CASCADE,
+	name          TEXT NOT NULL,
+	size          INTEGER NOT NULL,
+	received      INTEGER NOT NULL DEFAULT 0,
+	created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shares (
+	id            TEXT PRIMARY KEY,
+	token         TEXT NOT NULL UNIQUE,
+	user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	file_id       TEXT REFERENCES files(id) ON DELETE CASCADE,
+	folder_id     TEXT REFERENCES folders(id) ON DELETE CASCADE,
+	password_hash TEXT NOT NULL DEFAULT '',
+	expires_at    INTEGER NOT NULL DEFAULT 0,
+	max_downloads INTEGER NOT NULL DEFAULT 0,
+	downloads     INTEGER NOT NULL DEFAULT 0,
+	created_at    INTEGER NOT NULL
+);
+`
+
+func openDB(path string) (*sql.DB, error) {
+	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=synchronous(NORMAL)&_txlock=immediate",
+		url.PathEscape(path))
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(8)
+	if _, err := db.Exec(schema); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	if err := migrate(db); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return db, nil
+}
+
+// migrations are applied in order; PRAGMA user_version records how many ran.
+var migrations = []string{
+	// 1: richer accounts, permissions, server settings, session metadata
+	`ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN can_upload INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE users ADD COLUMN can_drops INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE users ADD COLUMN can_share INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE users ADD COLUMN last_login_at INTEGER NOT NULL DEFAULT 0;
+	CREATE UNIQUE INDEX users_email ON users(email COLLATE NOCASE) WHERE email <> '';
+	ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT '';
+	ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT '';
+	ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+}
+
+func migrate(db *sql.DB) error {
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	for i := v; i < len(migrations); i++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// querier is satisfied by both *sql.DB and *sql.Tx.
+type querier interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
