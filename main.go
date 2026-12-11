@@ -195,6 +195,9 @@ Usage:
   tossr user role <name> <role>     assign a role (see: tossr user roles)
   tossr user roles                  list roles
   tossr user enable|disable <name>  unlock / lock an account
+  tossr backup <file.db>            consistent database snapshot, safe while running
+  tossr backup --full <file.tar|->  database snapshot plus stored (encrypted) files
+  tossr verify [--quick]            check every file decrypts; --quick only checks presence and size
   tossr healthcheck                 exit 0 if the server answers (for Docker)
   tossr version
 
@@ -208,6 +211,35 @@ Configuration is done with environment variables, see README.md.
 	}
 	if args[0] == "healthcheck" {
 		return healthcheck()
+	}
+	if args[0] == "backup" || args[0] == "verify" {
+		cfg := loadConfig()
+		a, err := newApp(cfg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		defer a.db.Close()
+		if a.stor, err = a.openStorage(cfg.StorageDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if args[0] == "backup" {
+			if err := a.runBackup(args[1:]); err != nil {
+				fmt.Fprintln(os.Stderr, "backup failed:", err)
+				return 1
+			}
+			return 0
+		}
+		ok, err := a.runVerify(args[1:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "verify failed:", err)
+			return 1
+		}
+		if !ok {
+			return 1
+		}
+		return 0
 	}
 	if args[0] != "user" || len(args) < 2 {
 		return usage()

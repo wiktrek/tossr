@@ -102,4 +102,31 @@ In Docker: `docker compose exec tossr /tossr user list`.
 
 ## Backups
 
-Back up the data directory (`tossr.db`), the storage directory (`files/`, `.tossr-storage`; the same place unless `TOSSR_STORAGE` is set) **and** your encryption key.
+Copying `tossr.db` while the server runs can give a broken copy. Use the built-in commands instead; both are safe while the server is running:
+
+```sh
+tossr backup /backups/tossr-$(date +%F).db         # database only (small; pair it with rsync of the storage dir)
+tossr backup --full /backups/tossr-$(date +%F).tar # database plus every stored file
+tossr backup --full - | ssh nas 'cat > tossr.tar'  # stream it elsewhere
+```
+
+A full backup takes a database snapshot first and then copies exactly the files that snapshot refers to, so the two always match. Files stay encrypted in the archive.
+
+**The encryption key is never included.** Keep a separate copy of `TOSSR_ENCRYPTION_KEY` or `data/master.key`; without it the files can't be read.
+
+To restore a full backup, extract it and point tossr at the two directories:
+
+```sh
+tar xf tossr.tar -C /srv/tossr        # creates data/ and storage/
+cp master.key /srv/tossr/data/        # unless you use TOSSR_ENCRYPTION_KEY
+TOSSR_DATA=/srv/tossr/data TOSSR_STORAGE=/srv/tossr/storage tossr
+```
+
+### Checking stored files
+
+```sh
+tossr verify          # decrypts every file and checks its authentication tags
+tossr verify --quick  # only checks each file is present with the right size
+```
+
+It lists files whose content is missing, truncated or damaged (or encrypted with a different key), and exits with status 1 if there are any. Useful after moving storage to a NAS, restoring a backup, or a disk scare.
