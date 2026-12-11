@@ -174,6 +174,11 @@ var migrations = []string{
 	ALTER TABLE drops ADD COLUMN webhook_format TEXT NOT NULL DEFAULT 'auto';
 	ALTER TABLE submissions ADD COLUMN notified INTEGER NOT NULL DEFAULT 0;
 	UPDATE submissions SET notified=1;`,
+	// 5: two-factor sign-in
+	`ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN totp_pending TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN recovery_codes TEXT NOT NULL DEFAULT '';`,
 }
 
 func migrate(db *sql.DB) error {

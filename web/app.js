@@ -713,24 +713,34 @@ function authPage(mode) {
   const dname = h('input.input', { name: 'display_name', autocomplete: 'name', placeholder: 'Optional' });
   const email = h('input.input', { type: 'email', name: 'email', autocomplete: 'email', placeholder: 'Optional' });
   const pass = h('input.input', { type: 'password', name: 'password', autocomplete: mode === 'login' ? 'current-password' : 'new-password', required: true });
+  const code = h('input.input', { name: 'code', autocomplete: 'one-time-code', inputmode: 'numeric', placeholder: '123456', maxlength: 12 });
   const err = h('div.error-box.hidden');
   const btn = h('button.btn.primary.block', { type: 'submit' }, mode === 'login' ? 'Log in' : 'Create account');
-  const form = h('form.stack',
+  const credFields = h('div.stack',
     field(mode === 'login' ? 'Username or email' : 'Username', user),
     mode !== 'login' ? field('Display name', dname) : null,
     mode !== 'login' ? field('Email', email) : null,
-    field('Password', pass),
-    err, btn);
+    field('Password', pass));
+  // second step, shown when the account has two-factor sign-in
+  const codeStep = h('div.stack.hidden',
+    h('label.field', h('span', 'Code from your authenticator app'), code, h('span.hint', 'Lost your phone? Enter one of your recovery codes instead.')),
+    h('a.small', { href: '#', onclick: (e) => { e.preventDefault(); codeStep.classList.add('hidden'); credFields.classList.remove('hidden'); code.value = ''; pass.focus(); } }, '← Use a different account'));
+  const form = h('form.stack', credFields, codeStep, err, btn);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     btn.disabled = true; err.classList.add('hidden');
     try {
-      await api('POST', `/api/${mode}`, { username: user.value, password: pass.value, display_name: dname.value, email: email.value });
+      await api('POST', `/api/${mode}`, { username: user.value, password: pass.value, code: code.value, display_name: dname.value, email: email.value });
       await loadStatus();
       shell = null;
       navigate('/', true);
     } catch (ex) {
-      err.textContent = ex.message; err.classList.remove('hidden');
+      if (ex.data && ex.data.totp_required && codeStep.classList.contains('hidden')) {
+        credFields.classList.add('hidden'); codeStep.classList.remove('hidden'); code.focus();
+      } else {
+        err.textContent = ex.message; err.classList.remove('hidden');
+        if (ex.data && ex.data.totp_required) code.select();
+      }
     } finally { btn.disabled = false; }
   });
   replace(app, h('div.auth', h('div.card',
@@ -1481,9 +1491,92 @@ async function settingsPage() {
         h('dt', 'Storage'), h('dd', u.quota ? `${fmtSize(u.used)} of ${fmtSize(u.quota)}` : `${fmtSize(u.used)}, no quota`))),
       section('Profile', 'Shown to people who use your drops.', profile),
       section('Password', 'Changing it signs out your other devices.', pwForm),
+      section('Two-factor sign-in', 'Asks for a code from an authenticator app after your password.', twoFactorView(u)),
       section('Appearance', null, themePicker()),
       section('Devices', 'Where you are signed in.', sessList),
       h('p.version', `tossr ${state.version}`)));
+}
+
+function passwordPrompt(title, text, action) {
+  return new Promise((resolve) => {
+    let result = null;
+    const inp = h('input.input', { type: 'password', autocomplete: 'current-password', required: true });
+    modal({
+      title, body: [text ? h('p.muted', text) : null, field('Your password', inp)],
+      actions: [{ label: 'Cancel' }, { label: action, primary: true, submit: true, onClick: () => { result = inp.value; if (!result) return false; } }],
+      onClose: () => resolve(result),
+    });
+  });
+}
+
+function recoveryCodesDialog(codes) {
+  const text = codes.join('\n');
+  modal({
+    title: 'Recovery codes',
+    body: [
+      h('p.muted', 'Each code signs you in once if you lose your phone. Keep them somewhere safe, such as a password manager. They are shown only now.'),
+      h('pre.codes', text),
+    ],
+    actions: [
+      { label: 'Download', onClick: () => { saveBlob(new Blob([`tossr recovery codes for ${state.user.username}\n\n${text}\n`], { type: 'text/plain' }), 'tossr-recovery-codes.txt'); return false; } },
+      { label: 'Copy', onClick: () => { copyText(text, 'Codes'); return false; } },
+      { label: 'Done', primary: true },
+    ],
+  });
+}
+
+function twoFactorView(u) {
+  if (!u.totp_enabled) {
+    return h('div', h('button.btn', { type: 'button', onclick: totpSetupDialog }, 'Set up'));
+  }
+  const left = u.recovery_left;
+  return h('div.stack',
+    h('p', h('span.badge.ok', 'On'), ' ', h('span.small.muted', `${plural(left, 'recovery code')} left`)),
+    left <= 3 ? h('p.small', { style: { color: 'var(--warn)' } }, 'You are running out of recovery codes. Create new ones.') : null,
+    h('div.row',
+      h('button.btn', {
+        type: 'button',
+        onclick: async () => {
+          const pw = await passwordPrompt('New recovery codes', 'Your current codes stop working.', 'Create codes');
+          if (pw == null) return;
+          try { const r = await api('POST', '/api/me/totp/recovery', { password: pw }); await loadStatus(); route(); recoveryCodesDialog(r.recovery_codes); } catch (e) { fail(e); }
+        },
+      }, 'New recovery codes'),
+      h('button.btn.danger', {
+        type: 'button',
+        onclick: async () => {
+          const pw = await passwordPrompt('Turn off two-factor sign-in?', 'Signing in will only need your password.', 'Turn off');
+          if (pw == null) return;
+          try { await api('POST', '/api/me/totp/disable', { password: pw }); await loadStatus(); toast('Two-factor sign-in is off'); route(); } catch (e) { fail(e); }
+        },
+      }, 'Turn off')));
+}
+
+async function totpSetupDialog() {
+  let setup;
+  try { setup = await api('POST', '/api/me/totp/setup'); } catch (e) { return fail(e); }
+  const code = h('input.input', { autocomplete: 'one-time-code', inputmode: 'numeric', placeholder: '123456', maxlength: 8, required: true });
+  const grouped = setup.secret.match(/.{1,4}/g).join(' ');
+  modal({
+    title: 'Set up two-factor sign-in',
+    body: [
+      h('p.muted', 'Scan this with an authenticator app (Aegis, 2FAS, Google Authenticator, 1Password, …), then enter the 6-digit code it shows.'),
+      h('div.qr', { html: qrSvg(setup.uri) }),
+      h('details.more', h('summary', 'Can’t scan it?'), h('div.stack', { style: { marginTop: '8px' } },
+        h('p.small.muted', 'Enter this key in the app (time-based, 6 digits):'),
+        h('div.linkbox', h('input.input', { value: grouped, readonly: true, 'data-select': 'no' }), h('button.btn', { type: 'button', onclick: () => copyText(setup.secret, 'Key') }, icon('copy'), 'Copy')))),
+      field('Code', code),
+    ],
+    actions: [{ label: 'Cancel' }, {
+      label: 'Turn on', primary: true, submit: true,
+      onClick: async () => {
+        const r = await api('POST', '/api/me/totp/enable', { code: code.value });
+        await loadStatus();
+        route();
+        recoveryCodesDialog(r.recovery_codes);
+      },
+    }],
+  });
 }
 
 function forcedPasswordPage() {
@@ -1587,6 +1680,7 @@ function userRow(u, me) {
   const status = [
     u.disabled ? h('span.badge.danger', 'Disabled') : null,
     u.must_change_password ? h('span.badge.warn', 'Must change password') : null,
+    u.totp_enabled ? h('span.badge.tag', { title: 'Two-factor sign-in is on' }, '2FA') : null,
   ];
   return h(`tr${u.disabled ? '.dim' : ''}`,
     h('td', h('div.fname',
@@ -1617,6 +1711,13 @@ function userMenu(u, me) {
     },
     self || u.must_change_password ? null : { icon: 'refresh', label: 'Require password change', action: () => patch({ must_change_password: true }, 'They’ll have to change it at next login') },
     { icon: 'monitor', label: 'Devices & sessions', action: () => sessionsDialog(u) },
+    u.totp_enabled && !self ? {
+      icon: 'lock', label: 'Turn off two-factor',
+      action: async () => {
+        if (!(await confirmDialog(`Turn off two-factor sign-in for ${displayName(u)}?`, 'Use this when they lost their phone and recovery codes. They can set it up again in Settings.', { label: 'Turn off' }))) return;
+        try { await api('POST', `/api/admin/users/${u.id}/totp-reset`); toast('Two-factor sign-in turned off'); route(); } catch (e) { fail(e); }
+      },
+    } : null,
     { icon: 'clock', label: 'Activity', action: () => userActivityDialog(u) },
     '-',
     self ? null : u.is_admin

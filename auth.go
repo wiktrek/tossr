@@ -30,6 +30,8 @@ type User struct {
 	MaxShareDays       int    `json:"max_share_days"`
 	CreatedAt          int64  `json:"created_at"`
 	LastLoginAt        int64  `json:"last_login_at"`
+	TOTPEnabled        bool   `json:"totp_enabled"`
+	RecoveryLeft       int    `json:"recovery_left"`
 }
 
 // can reports whether the user has a permission; admins can do everything.
@@ -50,7 +52,8 @@ func requirePerm(u *User, p string) error {
 
 const userCols = `u.id, u.username, u.display_name, u.email, u.is_admin, u.disabled, u.must_change_password,
 	u.quota_bytes, COALESCE(u.role_id,''), COALESCE(r.name,''), COALESCE(r.perms,'{}'), COALESCE(r.max_share_days,0),
-	u.created_at, u.last_login_at`
+	u.created_at, u.last_login_at, u.totp_secret<>'',
+	CASE WHEN u.recovery_codes='' THEN 0 ELSE json_array_length(u.recovery_codes) END`
 
 // userJoin joins the role, for use with userCols.
 const userJoin = `users u LEFT JOIN roles r ON r.id = u.role_id`
@@ -59,7 +62,7 @@ func scanUser(s interface{ Scan(...any) error }, extra ...any) (*User, error) {
 	u := &User{}
 	var perms string
 	dst := []any{&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.IsAdmin, &u.Disabled, &u.MustChangePassword,
-		&u.Quota, &u.RoleID, &u.Role, &perms, &u.MaxShareDays, &u.CreatedAt, &u.LastLoginAt}
+		&u.Quota, &u.RoleID, &u.Role, &perms, &u.MaxShareDays, &u.CreatedAt, &u.LastLoginAt, &u.TOTPEnabled, &u.RecoveryLeft}
 	if err := s.Scan(append(dst, extra...)...); err != nil {
 		return u, err
 	}
@@ -285,6 +288,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) error {
 type credentials struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	Code     string `json:"code"` // two-factor or recovery code
 }
 
 func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) error {
@@ -345,9 +349,9 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	}
 	login := strings.TrimSpace(c.Username)
 	var id, hash string
-	var disabled bool
-	err := a.db.QueryRow(`SELECT id, password_hash, disabled FROM users WHERE username=? OR (email<>'' AND email=? COLLATE NOCASE)
-		ORDER BY username=? DESC LIMIT 1`, login, login, login).Scan(&id, &hash, &disabled)
+	var disabled, twoFactor bool
+	err := a.db.QueryRow(`SELECT id, password_hash, disabled, totp_secret<>'' FROM users WHERE username=? OR (email<>'' AND email=? COLLATE NOCASE)
+		ORDER BY username=? DESC LIMIT 1`, login, login, login).Scan(&id, &hash, &disabled, &twoFactor)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -364,6 +368,20 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	if disabled {
 		a.logEvent(r, Event{Owner: id, Kind: "login_failed", Detail: map[string]any{"reason": "disabled"}})
 		return errf(403, "this account has been disabled. Contact an administrator.")
+	}
+	if twoFactor {
+		if strings.TrimSpace(c.Code) == "" {
+			return &apiError{Code: 401, Msg: "enter the code from your authenticator app", Data: map[string]any{"totp_required": true}}
+		}
+		if err := a.checkSecondFactor(r, id, c.Code); err != nil {
+			a.loginRL.allow(rlKey)
+			var ae *apiError
+			if errors.As(err, &ae) {
+				a.logEvent(r, Event{Owner: id, Kind: "login_failed", Detail: map[string]any{"reason": "totp"}})
+				ae.Data = map[string]any{"totp_required": true}
+			}
+			return err
+		}
 	}
 	if err := a.startSession(w, r, id); err != nil {
 		return err

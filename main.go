@@ -194,6 +194,7 @@ Usage:
   tossr user admin <name> on|off    grant / revoke admin
   tossr user role <name> <role>     assign a role (see: tossr user roles)
   tossr user roles                  list roles
+  tossr user 2fa-off <name>         turn off two-factor sign-in (lost phone)
   tossr user enable|disable <name>  unlock / lock an account
   tossr backup <file.db>            consistent database snapshot, safe while running
   tossr backup --full <file.tar|->  database snapshot plus stored (encrypted) files
@@ -339,6 +340,19 @@ Configuration is done with environment variables, see README.md.
 			return fail(errors.New("no such user"))
 		}
 		fmt.Println("ok")
+		return 0
+	case "2fa-off":
+		if len(args) < 3 {
+			return usage()
+		}
+		id, err := userIDByName(a.db, args[2])
+		if err != nil {
+			return fail(err)
+		}
+		if err := clearTOTP(a.db, id); err != nil {
+			return fail(err)
+		}
+		fmt.Println("two-factor sign-in turned off for", args[2])
 		return 0
 	case "roles":
 		roles, err := listRoles(a.db)

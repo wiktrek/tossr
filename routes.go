@@ -97,6 +97,10 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/me/sessions", a.authed(a.handleMySessions))
 	m.HandleFunc("DELETE /api/me/sessions/{id}", a.authed(a.handleRevokeMySession))
 	m.HandleFunc("GET /api/activity", a.authed(a.handleMyActivity))
+	m.HandleFunc("POST /api/me/totp/setup", a.authed(a.handleTOTPSetup))
+	m.HandleFunc("POST /api/me/totp/enable", a.authed(a.handleTOTPEnable))
+	m.HandleFunc("POST /api/me/totp/disable", a.authed(a.handleTOTPDisable))
+	m.HandleFunc("POST /api/me/totp/recovery", a.authed(a.handleTOTPRecovery))
 
 	// files
 	m.HandleFunc("GET /api/folders/{id}", a.authed(a.handleListFolder))
@@ -137,6 +141,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/admin/users/{id}/reset-password", a.admin(a.handleAdminResetPassword))
 	m.HandleFunc("GET /api/admin/users/{id}/sessions", a.admin(a.handleAdminUserSessions))
 	m.HandleFunc("DELETE /api/admin/users/{id}/sessions", a.admin(a.handleAdminRevokeSessions))
+	m.HandleFunc("POST /api/admin/users/{id}/totp-reset", a.admin(a.handleAdminTOTPReset))
 	m.HandleFunc("GET /api/admin/settings", a.admin(a.handleGetSettings))
 	m.HandleFunc("PUT /api/admin/settings", a.admin(a.handlePutSettings))
 	m.HandleFunc("GET /api/admin/activity", a.admin(a.handleAdminActivity))
