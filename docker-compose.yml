@@ -8,7 +8,10 @@ services:
       - "8080:8080"
     volumes:
       - tossr-data:/data
+      # Files on a NAS: uncomment one of the nas-* volumes below, then:
+      # - nas-files:/storage
     environment:
+      # TOSSR_STORAGE: /storage
       TOSSR_TRUST_PROXY: "false"       # "true" behind Caddy / nginx / Traefik / Cloudflare Tunnel
       # Keep the encryption key OUT of the data volume for real at-rest protection
       # (generate with: openssl rand -base64 32). Without it, a key is generated in /data/master.key.
@@ -19,3 +22,15 @@ services:
 
 volumes:
   tossr-data:
+  # nas-files:                      # NFS
+  #   driver: local
+  #   driver_opts:
+  #     type: nfs
+  #     o: addr=192.168.1.10,nfsvers=4.1,rw,hard
+  #     device: ":/volume1/tossr"
+  # nas-files:                      # SMB / CIFS
+  #   driver: local
+  #   driver_opts:
+  #     type: cifs
+  #     o: addr=192.168.1.10,username=tossr,password=${NAS_PASSWORD},uid=65532,gid=65532,file_mode=0640,dir_mode=0750
+  #     device: "//192.168.1.10/tossr"

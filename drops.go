@@ -487,6 +487,9 @@ func (a *App) handleCreateSubmission(w http.ResponseWriter, r *http.Request) err
 	if !a.publicRL.allow("sub:" + ip) {
 		return errf(429, "too many uploads from your address, try again later")
 	}
+	if err := a.requireStorage(); err != nil {
+		return err
+	}
 	var body struct {
 		Name    string      `json:"name"`
 		Email   string      `json:"email"`

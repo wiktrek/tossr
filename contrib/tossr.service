@@ -5,6 +5,8 @@
 [Unit]
 Description=tossr file storage
 After=network.target
+# files on a NAS: wait for the mount (and set TOSSR_STORAGE + ReadWritePaths below)
+#RequiresMountsFor=/mnt/nas/tossr
 
 [Service]
 User=tossr
@@ -12,6 +14,7 @@ Group=tossr
 ExecStart=/usr/local/bin/tossr
 Environment=TOSSR_DATA=/var/lib/tossr
 Environment=TOSSR_ADDR=127.0.0.1:8080
+#Environment=TOSSR_STORAGE=/mnt/nas/tossr
 #Environment=TOSSR_BASE_URL=https://files.example.com
 #Environment=TOSSR_TRUST_PROXY=true
 # put TOSSR_ENCRYPTION_KEY=... in this file (chmod 600), outside the data dir
@@ -22,6 +25,7 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/lib/tossr
+#ReadWritePaths=/mnt/nas/tossr
 
 [Install]
 WantedBy=multi-user.target

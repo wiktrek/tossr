@@ -45,7 +45,7 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request, _ *User) 
 	for _, u := range out {
 		total += u.Used
 	}
-	return writeJSON(w, 200, map[string]any{"users": out, "settings": a.settings(), "disk": diskStats(a.cfg.DataDir), "total_used": total})
+	return writeJSON(w, 200, map[string]any{"users": out, "settings": a.settings(), "storage": a.storageInfo(), "total_used": total})
 }
 
 func (a *App) handleAdminCreateUser(w http.ResponseWriter, r *http.Request, _ *User) error {
@@ -318,6 +318,9 @@ func (a *App) cleanup() {
 			return nil
 		})
 	}
-	sweep(a.filesDir, "files")
-	sweep(a.tmpDir, "uploads")
+	// an unmounted share looks empty, a half-mounted one may look partial
+	if a.stor.available.Load() {
+		sweep(a.stor.filesDir(), "files")
+		sweep(a.stor.tmpDir(), "uploads")
+	}
 }

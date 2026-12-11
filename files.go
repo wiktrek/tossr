@@ -79,8 +79,8 @@ func queryFolders(q querier, query string, args ...any) ([]*Folder, error) {
 
 const folderCols = `id, COALESCE(parent_id,''), name, created_at`
 
-func (a *App) filePath(id string) string { return filepath.Join(a.filesDir, id[:2], id) }
-func (a *App) tmpPath(id string) string  { return filepath.Join(a.tmpDir, id) }
+func (a *App) filePath(id string) string { return filepath.Join(a.stor.filesDir(), id[:2], id) }
+func (a *App) tmpPath(id string) string  { return filepath.Join(a.stor.tmpDir(), id) }
 
 func (a *App) getFile(userID, id string) (*File, error) {
 	f, err := scanFile(a.db.QueryRow(`SELECT `+fileCols+` FROM files WHERE id=? AND user_id=?`, id, userID))
@@ -433,6 +433,9 @@ func inlineSafe(m string) (string, bool) {
 }
 
 func (a *App) serveFile(w http.ResponseWriter, r *http.Request, f *File, inline bool) error {
+	if err := a.requireStorage(); err != nil {
+		return err
+	}
 	fh, err := a.openBlob(a.filePath(f.ID), f.Size)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -469,6 +472,9 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request, f *File, inline 
 }
 
 func (a *App) serveZip(w http.ResponseWriter, name string, files []*File) error {
+	if err := a.requireStorage(); err != nil {
+		return err
+	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name + ".zip"}))
 	zw := zip.NewWriter(w)

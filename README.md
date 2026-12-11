@@ -39,7 +39,8 @@ Environment variables set the initial values. Most of them can be changed later 
 | Variable | Default | |
 |---|---|---|
 | `TOSSR_ADDR` | `:8080` | listen address |
-| `TOSSR_DATA` | `./data` | data directory |
+| `TOSSR_DATA` | `./data` | database and keys; keep on local disk |
+| `TOSSR_STORAGE` | `$TOSSR_DATA` | where file contents go, e.g. a NAS share (see below) |
 | `TOSSR_ENCRYPTION_KEY` | generated | 32-byte key, base64 or hex (`openssl rand -base64 32`) |
 | `TOSSR_TLS_CERT` / `TOSSR_TLS_KEY` | | serve HTTPS directly |
 | `TOSSR_TRUST_PROXY` | `false` | trust `X-Forwarded-For` / `X-Forwarded-Proto` |
@@ -49,6 +50,28 @@ Environment variables set the initial values. Most of them can be changed later 
 | `TOSSR_DEFAULT_QUOTA` | `0` | quota for new users (`20GB`, `0` = unlimited) |
 | `TOSSR_MAX_FILE_SIZE` | `0` | per-file cap (`0` = unlimited) |
 | `TOSSR_CHUNK_SIZE` | `8MB` | upload chunk size, 256 KB–512 MB; keep under your proxy's body limit |
+
+## Storing files on a NAS
+
+Mount the share (NFS or SMB) on the host and point `TOSSR_STORAGE` at a directory on it. Uploaded files and in-progress uploads go there; the database stays in `TOSSR_DATA`, which must be on local disk because SQLite isn't safe on network filesystems.
+
+```sh
+TOSSR_DATA=/var/lib/tossr TOSSR_STORAGE=/mnt/nas/tossr ./tossr
+```
+
+On first start tossr writes a `.tossr-storage` file into the storage directory and records its ID in the database. From then on:
+
+- If the share isn't mounted at startup, tossr refuses to start instead of writing into the empty mountpoint.
+- If the share goes away while running, uploads and downloads return `503`, `/healthz` reports unhealthy, and the cleanup job skips the storage until it's back. It's checked every 10 seconds.
+- Pointing two databases at the same storage directory is refused.
+
+Files are encrypted before they leave tossr, so the NAS only ever sees ciphertext.
+
+**Moving existing files to a NAS**: stop tossr, copy `files/` and `.tossr-storage` from the data directory to the new location, set `TOSSR_STORAGE`, start again.
+
+**Docker**: either bind-mount a directory that's already mounted on the host, or let Docker mount the share itself; [`docker-compose.yml`](docker-compose.yml) has NFS and SMB examples. The container runs as uid 65532, so the share must be writable by that user (`uid=65532,gid=65532` for SMB, or matching ownership/squash settings on the NFS export).
+
+**systemd**: add `RequiresMountsFor=/mnt/nas/tossr` and the path to `ReadWritePaths`; see [`contrib/tossr.service`](contrib/tossr.service).
 
 ## Security
 
@@ -75,4 +98,4 @@ In Docker: `docker compose exec tossr /tossr user list`.
 
 ## Backups
 
-Back up the data directory (`tossr.db`, `files/`) **and** your encryption key.
+Back up the data directory (`tossr.db`), the storage directory (`files/`, `.tossr-storage`; the same place unless `TOSSR_STORAGE` is set) **and** your encryption key.

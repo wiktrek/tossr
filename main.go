@@ -27,6 +27,7 @@ var version = "dev"
 type Config struct {
 	Addr         string
 	DataDir      string
+	StorageDir   string // file contents; defaults to DataDir
 	BaseURL      string
 	AllowSignup  bool
 	TrustProxy   bool
@@ -41,8 +42,7 @@ type Config struct {
 type App struct {
 	cfg       Config
 	db        *sql.DB
-	filesDir  string
-	tmpDir    string
+	stor      *storage
 	secret    []byte
 	masterKey []byte
 	loginRL   *rateLimiter
@@ -55,12 +55,16 @@ func loadConfig() Config {
 	c := Config{
 		Addr:         env("TOSSR_ADDR", ":8080"),
 		DataDir:      env("TOSSR_DATA", "./data"),
+		StorageDir:   env("TOSSR_STORAGE", ""),
 		BaseURL:      strings.TrimRight(env("TOSSR_BASE_URL", ""), "/"),
 		AllowSignup:  envBool("TOSSR_SIGNUP", false),
 		TrustProxy:   envBool("TOSSR_TRUST_PROXY", false),
 		SecureCookie: envBool("TOSSR_SECURE_COOKIE", false),
 		TLSCert:      env("TOSSR_TLS_CERT", ""),
 		TLSKey:       env("TOSSR_TLS_KEY", ""),
+	}
+	if c.StorageDir == "" {
+		c.StorageDir = c.DataDir
 	}
 	var err error
 	if c.ChunkSize, err = parseSize(env("TOSSR_CHUNK_SIZE", "8MB")); err != nil || c.ChunkSize < 256*1024 {
@@ -78,15 +82,15 @@ func loadConfig() Config {
 func newApp(cfg Config) (*App, error) {
 	a := &App{
 		cfg:      cfg,
-		filesDir: filepath.Join(cfg.DataDir, "files"),
-		tmpDir:   filepath.Join(cfg.DataDir, "tmp"),
 		loginRL:  newRateLimiter(10, 10*time.Minute),
 		publicRL: newRateLimiter(60, 10*time.Minute),
 	}
-	for _, d := range []string{cfg.DataDir, a.filesDir, a.tmpDir} {
-		if err := os.MkdirAll(d, 0o750); err != nil {
-			return nil, err
-		}
+	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
+		return nil, err
+	}
+	if isNetworkFS(fsType(cfg.DataDir)) {
+		log.Printf("warning: %s is on a network filesystem; SQLite can corrupt there. "+
+			"Keep TOSSR_DATA on local disk and put files on the share with TOSSR_STORAGE", cfg.DataDir)
 	}
 	db, err := openDB(filepath.Join(cfg.DataDir, "tossr.db"))
 	if err != nil {
@@ -133,6 +137,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if a.stor, err = a.openStorage(cfg.StorageDir); err != nil {
+		log.Fatal(err)
+	}
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           a.routes(),
@@ -142,8 +149,16 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go a.janitor(ctx)
+	go a.stor.monitor(ctx)
 	go func() {
-		log.Printf("tossr %s listening on %s (data: %s)", version, cfg.Addr, cfg.DataDir)
+		where := cfg.DataDir
+		if cfg.StorageDir != cfg.DataDir {
+			where += ", files: " + cfg.StorageDir
+			if isNetworkFS(a.stor.fs) {
+				where += " (" + a.stor.fs + ")"
+			}
+		}
+		log.Printf("tossr %s listening on %s (data: %s)", version, cfg.Addr, where)
 		var err error
 		if cfg.TLSCert != "" && cfg.TLSKey != "" {
 			srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}

@@ -78,7 +78,13 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 func (a *App) routes() http.Handler {
 	m := http.NewServeMux()
 
-	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if !a.stor.available.Load() {
+			http.Error(w, "storage unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	})
 
 	// auth
 	m.HandleFunc("GET /api/status", a.h(a.handleStatus))

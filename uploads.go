@@ -69,6 +69,9 @@ func (a *App) handleInitUpload(w http.ResponseWriter, r *http.Request, u *User) 
 	if err := requirePerm(u, "upload"); err != nil {
 		return err
 	}
+	if err := a.requireStorage(); err != nil {
+		return err
+	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
@@ -158,6 +161,9 @@ func (a *App) handleChunk(w http.ResponseWriter, r *http.Request) error {
 	up, err := a.loadUpload(id, r.Header.Get("X-Upload-Token"))
 	if err != nil {
 		return err
+	}
+	if err := a.requireStorage(); err != nil {
+		return err // the browser retries 5xx with backoff
 	}
 	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 	if err != nil || offset != up.Received {
