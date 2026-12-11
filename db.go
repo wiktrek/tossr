@@ -181,6 +181,8 @@ var migrations = []string{
 	ALTER TABLE users ADD COLUMN recovery_codes TEXT NOT NULL DEFAULT '';`,
 	// 6: thumbnails (0 = not tried, -1 = none, otherwise the thumbnail's size)
 	`ALTER TABLE files ADD COLUMN thumb INTEGER NOT NULL DEFAULT 0;`,
+	// 7: share links that accept uploads
+	`ALTER TABLE shares ADD COLUMN allow_upload INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func migrate(db *sql.DB) error {

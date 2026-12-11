@@ -160,6 +160,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/p/shares/{token}/unlock", a.h(a.handleUnlockShare))
 	m.HandleFunc("GET /api/p/shares/{token}/files/{file}", a.h(a.handlePublicShareFile))
 	m.HandleFunc("GET /api/p/shares/{token}/zip", a.h(a.handlePublicShareZip))
+	m.HandleFunc("POST /api/p/shares/{token}/uploads", a.h(a.handlePublicShareUpload))
 	m.HandleFunc("GET /api/p/shares/{token}/thumbs/{file}", a.h(a.handlePublicShareThumb))
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

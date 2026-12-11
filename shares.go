@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 )
@@ -21,14 +22,17 @@ type Share struct {
 	Downloads    int64  `json:"downloads"`
 	CreatedAt    int64  `json:"created_at"`
 	TargetName   string `json:"target_name"`
+	AllowUpload  bool   `json:"allow_upload"`
 }
 
 const shareCols = `s.id, s.token, s.user_id, COALESCE(s.file_id,''), COALESCE(s.folder_id,''), s.password_hash, s.expires_at,
-	s.max_downloads, s.downloads, s.created_at, COALESCE((SELECT name FROM files WHERE id=s.file_id),(SELECT name FROM folders WHERE id=s.folder_id),'')`
+	s.max_downloads, s.downloads, s.created_at, COALESCE((SELECT name FROM files WHERE id=s.file_id),(SELECT name FROM folders WHERE id=s.folder_id),''),
+	s.allow_upload`
 
 func scanShare(sc interface{ Scan(...any) error }) (*Share, error) {
 	s := &Share{}
-	err := sc.Scan(&s.ID, &s.Token, &s.UserID, &s.FileID, &s.FolderID, &s.PasswordHash, &s.ExpiresAt, &s.MaxDownloads, &s.Downloads, &s.CreatedAt, &s.TargetName)
+	err := sc.Scan(&s.ID, &s.Token, &s.UserID, &s.FileID, &s.FolderID, &s.PasswordHash, &s.ExpiresAt, &s.MaxDownloads, &s.Downloads, &s.CreatedAt, &s.TargetName,
+		&s.AllowUpload)
 	s.HasPassword = s.PasswordHash != ""
 	return s, err
 }
@@ -67,6 +71,7 @@ func (a *App) handleCreateShare(w http.ResponseWriter, r *http.Request, u *User)
 		Password     string `json:"password"`
 		ExpiresAt    int64  `json:"expires_at"`
 		MaxDownloads int64  `json:"max_downloads"`
+		AllowUpload  bool   `json:"allow_upload"`
 	}
 	if err := requirePerm(u, "share"); err != nil {
 		return err
@@ -87,6 +92,14 @@ func (a *App) handleCreateShare(w http.ResponseWriter, r *http.Request, u *User)
 	if body.MaxDownloads < 0 || body.ExpiresAt < 0 || len(body.Password) > 72 {
 		return errf(400, "invalid share settings")
 	}
+	if body.AllowUpload {
+		if body.FolderID == "" {
+			return errf(400, "only folder links can accept uploads")
+		}
+		if err := requirePerm(u, "share_upload"); err != nil {
+			return err
+		}
+	}
 	if d := u.MaxShareDays; d > 0 && !u.IsAdmin {
 		limit := now() + int64(d)*24*3600
 		if body.ExpiresAt == 0 || body.ExpiresAt > limit+60 {
@@ -101,8 +114,9 @@ func (a *App) handleCreateShare(w http.ResponseWriter, r *http.Request, u *User)
 		}
 	}
 	id, token := newID(), randString(12)
-	if _, err := a.db.Exec(`INSERT INTO shares(id, token, user_id, file_id, folder_id, password_hash, expires_at, max_downloads, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?)`, id, token, u.ID, nullable(body.FileID), nullable(body.FolderID), pw, body.ExpiresAt, body.MaxDownloads, now()); err != nil {
+	if _, err := a.db.Exec(`INSERT INTO shares(id, token, user_id, file_id, folder_id, password_hash, expires_at, max_downloads, allow_upload, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?)`, id, token, u.ID, nullable(body.FileID), nullable(body.FolderID), pw, body.ExpiresAt, body.MaxDownloads,
+		body.AllowUpload, now()); err != nil {
 		return err
 	}
 	s, err := scanShare(a.db.QueryRow(`SELECT `+shareCols+` FROM shares s WHERE s.id=?`, id))
@@ -146,6 +160,9 @@ func (a *App) openShare(r *http.Request) (*Share, error) {
 	if s.MaxDownloads > 0 && s.Downloads >= s.MaxDownloads {
 		return nil, errf(410, "This link has reached its download limit.")
 	}
+	if s.AllowUpload && !ownerActive(a.db, s.UserID, "share_upload") {
+		s.AllowUpload = false // the owner's role no longer allows it
+	}
 	if s.HasPassword && !a.verifyKey("share:"+s.Token, r.URL.Query().Get("k")) {
 		return s, &apiError{Code: 401, Msg: "password required", Data: map[string]any{"password_required": true, "name": s.TargetName}}
 	}
@@ -186,10 +203,75 @@ func (a *App) handlePublicShare(w http.ResponseWriter, r *http.Request) error {
 	if s.MaxDownloads > 0 {
 		left = s.MaxDownloads - s.Downloads
 	}
-	return writeJSON(w, 200, map[string]any{
+	resp := map[string]any{
 		"name": s.TargetName, "type": kind, "owner": owner, "files": files, "total_size": total,
-		"expires_at": s.ExpiresAt, "downloads_left": left,
-	})
+		"expires_at": s.ExpiresAt, "downloads_left": left, "allow_upload": s.AllowUpload,
+	}
+	if s.AllowUpload {
+		st := a.settings()
+		resp["chunk_size"], resp["parallel_uploads"], resp["max_file_size"] = st.ChunkSize, st.ParallelUploads, st.MaxFileSize
+	}
+	return writeJSON(w, 200, resp)
+}
+
+// POST /api/p/shares/{token}/uploads — visitors of an upload-enabled folder
+// link add files to it (folder uploads keep their structure).
+func (a *App) handlePublicShareUpload(w http.ResponseWriter, r *http.Request) error {
+	if !a.publicRL.allow("shareup:" + a.clientIP(r)) {
+		return errf(429, "too many uploads from your address, try again later")
+	}
+	s, err := a.openShare(r)
+	if err != nil {
+		return err
+	}
+	if !s.AllowUpload || s.FolderID == "" {
+		return errf(403, "this link doesn't accept uploads")
+	}
+	if err := a.requireStorage(); err != nil {
+		return err
+	}
+	var body struct {
+		Files []uploadReq `json:"files"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	total, err := a.validateSizes(body.Files)
+	if err != nil {
+		return err
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := getFolder(tx, s.UserID, s.FolderID); err != nil {
+		return err
+	}
+	if err := checkQuota(tx, s.UserID, total); err != nil {
+		return errf(413, "the owner of this link is out of storage space")
+	}
+	slots := make([]*uploadSlot, 0, len(body.Files))
+	dirCache := map[string]string{"": s.FolderID}
+	for _, f := range body.Files {
+		folder := s.FolderID
+		if dir := path.Dir(strings.Trim(path.Clean("/"+strings.ReplaceAll(f.Path, "\\", "/")), "/")); f.Path != "" && dir != "." && dir != "" {
+			if folder, err = a.mkdirAll(tx, s.UserID, dir, dirCache); err != nil {
+				return err
+			}
+		}
+		slot, err := a.createUploadSlot(tx, s.UserID, folder, "", "", sanitizeName(f.Name), f.Size)
+		if err != nil {
+			return err
+		}
+		slots = append(slots, slot)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	a.logEvent(r, Event{Owner: s.UserID, Kind: "share_upload", Target: s.TargetName,
+		Detail: map[string]any{"files": len(body.Files), "size": total, "agent": describeAgent(r.UserAgent())}})
+	return writeJSON(w, 200, map[string]any{"uploads": slots, "chunk_size": a.settings().ChunkSize})
 }
 
 func (a *App) handleUnlockShare(w http.ResponseWriter, r *http.Request) error {

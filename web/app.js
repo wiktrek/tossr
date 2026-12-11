@@ -1005,6 +1005,7 @@ const EXPIRY_OPTS = [['0', 'Never expires'], ['3600', '1 hour'], ['86400', '1 da
 
 function shareMeta(s) {
   const parts = [];
+  if (s.allow_upload) parts.push('accepts uploads');
   if (s.has_password) parts.push('password');
   if (s.expires_at) parts.push(timeLeft(s.expires_at));
   parts.push(s.max_downloads ? `${s.downloads}/${s.max_downloads} downloads` : `${s.downloads} downloads`);
@@ -1037,7 +1038,8 @@ async function shareDialog({ file, folder }) {
   resetExp();
   const maxd = h('input.input', { type: 'number', min: '0', placeholder: 'Unlimited downloads' });
   const pw = h('input.input', { type: 'text', placeholder: 'No password', autocomplete: 'off' });
-  const opts = h('details.more', h('summary', 'Options'), h('div.stack', { style: { marginTop: '10px' } }, h('div.grid2', exp, maxd), pw));
+  const upl = folder && can('share_upload') ? checkbox('People with the link can also upload files here', false) : null;
+  const opts = h('details.more', h('summary', 'Options'), h('div.stack', { style: { marginTop: '10px' } }, h('div.grid2', exp, maxd), pw, upl));
   const create = h('button.btn.primary.block', {
     type: 'button',
     onclick: async () => {
@@ -1046,10 +1048,12 @@ async function shareDialog({ file, folder }) {
         const s = await api('POST', '/api/shares', {
           file_id: file ? file.id : '', folder_id: folder ? folder.id : '', password: pw.value,
           expires_at: +exp.value ? Math.floor(Date.now() / 1000) + +exp.value : 0, max_downloads: +maxd.value || 0,
+          allow_upload: !!(upl && upl.querySelector('input').checked),
         });
         await copyText(`${baseURL()}/s/${s.token}`, 'Link');
         list = [s, ...list]; renderLinks();
         pw.value = ''; maxd.value = ''; resetExp(); opts.open = false;
+        if (upl) upl.querySelector('input').checked = false;
       } catch (err) { fail(err); } finally { create.disabled = false; }
     },
   }, icon('share'), 'Create link');
@@ -2133,14 +2137,64 @@ async function publicSharePage(token, key = '') {
   const meta = [`Shared by ${info.owner}`, `${info.files.length} file${info.files.length !== 1 ? 's' : ''}`, fmtSize(info.total_size)];
   if (info.expires_at) meta.push(timeLeft(info.expires_at));
   if (info.downloads_left > 0) meta.push(`${info.downloads_left} download${info.downloads_left !== 1 ? 's' : ''} left`);
+  const uploader = info.allow_upload ? shareUploader(t, q, info, () => publicSharePage(token, key)) : null;
   publicFrame(h('div.card.public-card',
     h('div.row', single ? fileIcon(single.name, single.mime) : h('span.ficon.folder', icon('folder')), h('h1.grow', { style: { wordBreak: 'break-word' } }, info.name)),
     h('p.from', meta.join(' · ')),
+    uploader,
     single && previewKind(single) === 'image' ? h('div.preview-box', { style: { marginTop: '18px' } }, h('img', { src: fileUrl(single) + (q ? '&' : '?') + 'inline=1', alt: single.name })) : null,
     h('div.stack', { style: { marginTop: '18px' } },
       single ? h('a.btn.primary.lg.block', { href: fileUrl(single) }, icon('download'), `Download · ${fmtSize(single.size)}`)
         : [info.files.length > 1 ? h('a.btn.primary.lg.block', { href: `/api/p/shares/${t}/zip${q}` }, icon('download'), `Download all as zip · ${fmtSize(info.total_size)}`) : null,
           info.files.length ? h('div.pfiles', rows) : h('p.muted', 'This folder is empty.')])));
+}
+
+// upload area on a folder link that accepts uploads
+function shareUploader(t, q, info, done) {
+  const status = h('div.small.muted');
+  const bar = h('div');
+  const progress = h('div.stack.hidden', { style: { gap: '6px' } }, h('div.big-progress', bar), status);
+  const dz = h('div.dropzone', { tabindex: 0, role: 'button' },
+    h('strong', 'Add files to this folder'),
+    h('span', info.max_file_size ? `Drop them here or click to choose. Up to ${fmtSize(info.max_file_size)} per file.` : 'Drop them here or click to choose.'));
+  let busy = false;
+  async function send(entries) {
+    if (busy || !entries.length) return;
+    const tooBig = info.max_file_size ? entries.find((e) => e.file.size > info.max_file_size) : null;
+    if (tooBig) return fail(new Error(`${tooBig.file.name} is larger than ${fmtSize(info.max_file_size)}`));
+    busy = true; state.publicUploading = true;
+    dz.classList.add('hidden'); progress.classList.remove('hidden');
+    const total = entries.reduce((n, e) => n + e.file.size, 0) || 1;
+    const loaded = entries.map(() => 0);
+    const update = () => {
+      const n = loaded.reduce((a, b) => a + b, 0);
+      bar.style.width = `${(n / total) * 100}%`;
+      status.textContent = `Uploading ${plural(entries.length, 'file')}: ${fmtSize(n)} of ${fmtSize(total)}`;
+    };
+    update();
+    const failed = [];
+    try {
+      const res = await api('POST', `/api/p/shares/${t}/uploads${q}`, { files: entries.map((e) => ({ name: e.file.name, size: e.file.size, path: e.path })) });
+      await pool(entries.map((e, i) => [e, res.uploads[i], i]), info.parallel_uploads || 3, async ([e, slot, i]) => {
+        try {
+          await uploadToSlot(slot, e.file, res.chunk_size, (n) => { loaded[i] = n; update(); }, () => false);
+        } catch (err) { failed.push(`${e.file.name}: ${err.message}`); }
+      });
+    } catch (err) { failed.push(err.message); }
+    state.publicUploading = false; busy = false;
+    if (failed.length) {
+      progress.replaceChildren(h('div.error-box', failed.map((f) => h('div', f))), h('button.btn', { type: 'button', onclick: done, style: { alignSelf: 'flex-start' } }, 'Back to the folder'));
+    } else {
+      toast(`${plural(entries.length, 'file')} uploaded`);
+      done();
+    }
+  }
+  dz.addEventListener('click', async () => send((await pickFiles()).map((file) => ({ file, path: '' }))));
+  dz.addEventListener('keydown', async (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); send((await pickFiles()).map((file) => ({ file, path: '' }))); } });
+  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+  dz.addEventListener('drop', async (e) => { e.preventDefault(); dz.classList.remove('over'); send(await filesFromDrop(e.dataTransfer)); });
+  return h('div.stack', { style: { marginTop: '18px', gap: '8px' } }, dz, progress);
 }
 
 // ---------------------------------------------------------------- boot
