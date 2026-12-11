@@ -96,6 +96,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("PATCH /api/me", a.authed(a.handleUpdateMe))
 	m.HandleFunc("GET /api/me/sessions", a.authed(a.handleMySessions))
 	m.HandleFunc("DELETE /api/me/sessions/{id}", a.authed(a.handleRevokeMySession))
+	m.HandleFunc("GET /api/activity", a.authed(a.handleMyActivity))
 
 	// files
 	m.HandleFunc("GET /api/folders/{id}", a.authed(a.handleListFolder))
@@ -137,6 +138,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("DELETE /api/admin/users/{id}/sessions", a.admin(a.handleAdminRevokeSessions))
 	m.HandleFunc("GET /api/admin/settings", a.admin(a.handleGetSettings))
 	m.HandleFunc("PUT /api/admin/settings", a.admin(a.handlePutSettings))
+	m.HandleFunc("GET /api/admin/activity", a.admin(a.handleAdminActivity))
 
 	// public
 	m.HandleFunc("GET /api/p/drops/{slug}", a.h(a.handlePublicDrop))

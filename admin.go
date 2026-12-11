@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 )
 
@@ -48,7 +49,7 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request, _ *User) 
 	return writeJSON(w, 200, map[string]any{"users": out, "settings": a.settings(), "storage": a.storageInfo(), "total_used": total})
 }
 
-func (a *App) handleAdminCreateUser(w http.ResponseWriter, r *http.Request, _ *User) error {
+func (a *App) handleAdminCreateUser(w http.ResponseWriter, r *http.Request, me *User) error {
 	var body NewUser
 	if err := readJSON(w, r, &body); err != nil {
 		return err
@@ -57,6 +58,7 @@ func (a *App) handleAdminCreateUser(w http.ResponseWriter, r *http.Request, _ *U
 	if err != nil {
 		return err
 	}
+	a.logEvent(r, Event{Actor: me.ID, Owner: u.ID, Kind: "user_created", Target: u.Username})
 	return writeJSON(w, 200, u)
 }
 
@@ -172,6 +174,16 @@ func (a *App) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request, me *
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	var changed []string
+	for k, set := range map[string]bool{"username": body.Username != nil, "profile": body.DisplayName != nil || body.Email != nil,
+		"password": body.Password != nil, "role": body.IsAdmin != nil || body.Perms != nil, "disabled": body.Disabled != nil,
+		"quota": body.Quota != nil, "must_change_password": body.MustChangePassword != nil} {
+		if set {
+			changed = append(changed, k)
+		}
+	}
+	sort.Strings(changed)
+	a.logEvent(r, Event{Actor: me.ID, Owner: u.ID, Kind: "user_updated", Target: u.Username, Detail: map[string]any{"changed": changed}})
 	return writeJSON(w, 200, u)
 }
 
@@ -194,6 +206,7 @@ func (a *App) handleAdminResetPassword(w http.ResponseWriter, r *http.Request, m
 		return err
 	}
 	_, _ = a.db.Exec(`DELETE FROM sessions WHERE user_id=?`, u.ID)
+	a.logEvent(r, Event{Actor: me.ID, Owner: u.ID, Kind: "password_reset", Target: u.Username})
 	return writeJSON(w, 200, map[string]any{"password": pw})
 }
 
@@ -217,6 +230,7 @@ func (a *App) handleAdminRevokeSessions(w http.ResponseWriter, r *http.Request, 
 		return err
 	}
 	n, _ := res.RowsAffected()
+	a.logEvent(r, Event{Actor: me.ID, Owner: r.PathValue("id"), Kind: "sessions_revoked", Detail: map[string]any{"count": n}})
 	return writeJSON(w, 200, map[string]any{"ok": true, "revoked": n})
 }
 
@@ -251,6 +265,7 @@ func (a *App) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request, me *
 		return err
 	}
 	a.removeBlobs(ids)
+	a.logEvent(r, Event{Actor: me.ID, Owner: me.ID, Kind: "user_deleted", Target: u.Username, Detail: map[string]any{"files": len(ids)}})
 	return writeJSON(w, 200, map[string]any{"ok": true, "deleted_files": len(ids)})
 }
 
@@ -278,6 +293,7 @@ func (a *App) cleanup() {
 		}
 	}
 	exec(`DELETE FROM sessions WHERE expires_at < ?`, now())
+	exec(`DELETE FROM events WHERE at < ?`, now()-int64(a.settings().ActivityDays)*24*3600)
 	exec(`DELETE FROM uploads WHERE created_at < ?`, day-6*24*3600) // abandoned for a week
 	// empty, abandoned drop submissions free up their slot (and their empty folder)
 	rows, err := a.db.Query(`SELECT id, COALESCE(folder_id,'') FROM submissions WHERE file_count=0 AND created_at < ?

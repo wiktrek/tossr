@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"log"
 	"net/http"
 	"net/mail"
 	"path"
@@ -269,6 +270,9 @@ func (a *App) saveDrop(w http.ResponseWriter, r *http.Request, u *User, existing
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	if existing == nil {
+		a.logDropEvent(r, u, "drop_created", saved)
+	}
 	return writeJSON(w, 200, saved)
 }
 
@@ -277,6 +281,10 @@ func (a *App) handleCreateDrop(w http.ResponseWriter, r *http.Request, u *User) 
 		return err
 	}
 	return a.saveDrop(w, r, u, nil)
+}
+
+func (a *App) logDropEvent(r *http.Request, u *User, kind string, d *Drop) {
+	a.logEvent(r, Event{Actor: u.ID, Kind: kind, Target: d.Title, Detail: map[string]any{"slug": d.Slug}})
 }
 
 func (a *App) handleUpdateDrop(w http.ResponseWriter, r *http.Request, u *User) error {
@@ -291,13 +299,14 @@ func (a *App) handleUpdateDrop(w http.ResponseWriter, r *http.Request, u *User) 
 }
 
 func (a *App) handleDeleteDrop(w http.ResponseWriter, r *http.Request, u *User) error {
-	res, err := a.db.Exec(`DELETE FROM drops WHERE id=? AND user_id=?`, r.PathValue("id"), u.ID)
+	d, err := getDrop(a.db, `d.id=? AND d.user_id=?`, r.PathValue("id"), u.ID)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
+	if _, err := a.db.Exec(`DELETE FROM drops WHERE id=?`, d.ID); err != nil {
+		return err
 	}
+	a.logDropEvent(r, u, "drop_deleted", d)
 	return writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -595,9 +604,9 @@ func (a *App) handleCreateSubmission(w http.ResponseWriter, r *http.Request) err
 }
 
 func (a *App) handleFinishSubmission(w http.ResponseWriter, r *http.Request) error {
-	var hash string
+	var hash, status string
 	var count int64
-	err := a.db.QueryRow(`SELECT token_hash, file_count FROM submissions WHERE id=?`, r.PathValue("id")).Scan(&hash, &count)
+	err := a.db.QueryRow(`SELECT token_hash, file_count, status FROM submissions WHERE id=?`, r.PathValue("id")).Scan(&hash, &count, &status)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !tokenMatches(r.Header.Get("X-Submission-Token"), hash)) {
 		return errNotFound
 	} else if err != nil {
@@ -610,7 +619,27 @@ func (a *App) handleFinishSubmission(w http.ResponseWriter, r *http.Request) err
 	if _, err := a.db.Exec(`DELETE FROM uploads WHERE submission_id=?`, r.PathValue("id")); err != nil {
 		return err
 	}
+	if status != "complete" && count > 0 {
+		a.submissionReceived(r, r.PathValue("id"))
+	}
 	return writeJSON(w, 200, map[string]any{"ok": true, "files": count})
+}
+
+// submissionReceived runs once per finished drop upload that delivered files.
+func (a *App) submissionReceived(r *http.Request, subID string) {
+	var owner, title, name, email string
+	var files, size int64
+	err := a.db.QueryRow(`SELECT d.user_id, d.title, s.name, s.email, s.file_count, s.total_size
+		FROM submissions s JOIN drops d ON d.id = s.drop_id WHERE s.id=?`, subID).Scan(&owner, &title, &name, &email, &files, &size)
+	if err != nil {
+		log.Printf("submission %s: %v", subID, err)
+		return
+	}
+	from := name
+	if from == "" {
+		from = email
+	}
+	a.logEvent(r, Event{Owner: owner, Kind: "drop_upload", Target: title, Detail: map[string]any{"files": files, "size": size, "from": from}})
 }
 
 func detectMimeByName(name string) string {

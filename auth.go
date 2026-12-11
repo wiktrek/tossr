@@ -53,7 +53,7 @@ func requirePerm(u *User, p string) error {
 		"drops":  "your account isn't allowed to create drops",
 		"share":  "your account isn't allowed to create share links",
 	}[p]
-	return errf(403, "%s — ask an administrator", msg)
+	return errf(403, "%s. Ask an administrator.", msg)
 }
 
 const userCols = `u.id, u.username, u.display_name, u.email, u.is_admin, u.disabled, u.must_change_password,
@@ -259,6 +259,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) error {
 		"base_url":         st.BaseURL,
 		"chunk_size":       st.ChunkSize,
 		"parallel_uploads": st.ParallelUploads,
+		"activity_days":    st.ActivityDays,
 		"version":          version,
 		"user":             nil,
 	}
@@ -320,6 +321,7 @@ func (a *App) handleSignup(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	a.logEvent(r, Event{Actor: u.ID, Kind: "signup", Target: u.Username})
 	if err := a.startSession(w, r, u.ID); err != nil {
 		return err
 	}
@@ -348,15 +350,19 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		// constant-ish time for unknown users
 		if hash == "" {
 			checkPassword(dummyHash(), c.Password)
+		} else {
+			a.logEvent(r, Event{Owner: id, Kind: "login_failed", Detail: map[string]any{"reason": "password"}})
 		}
 		return errf(401, "wrong username or password")
 	}
 	if disabled {
-		return errf(403, "this account has been disabled — contact an administrator")
+		a.logEvent(r, Event{Owner: id, Kind: "login_failed", Detail: map[string]any{"reason": "disabled"}})
+		return errf(403, "this account has been disabled. Contact an administrator.")
 	}
 	if err := a.startSession(w, r, id); err != nil {
 		return err
 	}
+	a.logEvent(r, Event{Actor: id, Kind: "login", Detail: map[string]any{"agent": describeAgent(r.UserAgent())}})
 	return writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -406,6 +412,7 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request, u *Us
 	if _, err = a.db.Exec(`DELETE FROM sessions WHERE user_id=? AND token_hash<>?`, u.ID, hashToken(c.Value)); err != nil {
 		return err
 	}
+	a.logEvent(r, Event{Actor: u.ID, Kind: "password_changed"})
 	return writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -474,8 +481,12 @@ func (a *App) handleRevokeMySession(w http.ResponseWriter, r *http.Request, u *U
 	if len(id) < 24 {
 		return errNotFound
 	}
-	if _, err := a.db.Exec(`DELETE FROM sessions WHERE user_id=? AND substr(token_hash,1,24)=?`, u.ID, id); err != nil {
+	res, err := a.db.Exec(`DELETE FROM sessions WHERE user_id=? AND substr(token_hash,1,24)=?`, u.ID, id)
+	if err != nil {
 		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		a.logEvent(r, Event{Actor: u.ID, Kind: "session_revoked"})
 	}
 	return writeJSON(w, 200, map[string]any{"ok": true})
 }

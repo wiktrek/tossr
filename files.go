@@ -338,6 +338,7 @@ func (a *App) handleDeleteFolder(w http.ResponseWriter, r *http.Request, u *User
 		ids[i] = f.ID
 	}
 	a.removeBlobs(ids)
+	a.logEvent(r, Event{Actor: u.ID, Kind: "folder_deleted", Target: f.Name, Detail: map[string]any{"files": len(ids)}})
 	return writeJSON(w, 200, map[string]any{"ok": true, "deleted_files": len(ids)})
 }
 
@@ -385,14 +386,15 @@ func (a *App) handleUpdateFile(w http.ResponseWriter, r *http.Request, u *User) 
 }
 
 func (a *App) handleDeleteFile(w http.ResponseWriter, r *http.Request, u *User) error {
-	res, err := a.db.Exec(`DELETE FROM files WHERE id=? AND user_id=?`, r.PathValue("id"), u.ID)
+	f, err := a.getFile(u.ID, r.PathValue("id"))
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
+	if _, err := a.db.Exec(`DELETE FROM files WHERE id=?`, f.ID); err != nil {
+		return err
 	}
-	a.removeBlobs([]string{r.PathValue("id")})
+	a.removeBlobs([]string{f.ID})
+	a.logEvent(r, Event{Actor: u.ID, Kind: "file_deleted", Target: f.Name})
 	return writeJSON(w, 200, map[string]any{"ok": true})
 }
 

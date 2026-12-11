@@ -146,6 +146,20 @@ var migrations = []string{
 	ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT '';
 	ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0;
 	CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+	// 2: activity log
+	`CREATE TABLE events (
+		id       INTEGER PRIMARY KEY AUTOINCREMENT,
+		at       INTEGER NOT NULL,
+		actor_id TEXT NOT NULL DEFAULT '',
+		owner_id TEXT NOT NULL DEFAULT '',
+		kind     TEXT NOT NULL,
+		target   TEXT NOT NULL DEFAULT '',
+		detail   TEXT NOT NULL DEFAULT '',
+		ip       TEXT NOT NULL DEFAULT ''
+	);
+	CREATE INDEX events_owner ON events(owner_id, id);
+	CREATE INDEX events_actor ON events(actor_id, id);
+	CREATE INDEX events_at ON events(at);`,
 }
 
 func migrate(db *sql.DB) error {

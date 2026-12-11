@@ -28,6 +28,7 @@ type ServerSettings struct {
 	ParallelUploads int    `json:"parallel_uploads"` // files uploaded at once by the browser
 	SessionDays     int    `json:"session_days"`     // login lifetime
 	BaseURL         string `json:"base_url"`         // public URL used in copied links
+	ActivityDays    int    `json:"activity_days"`    // how long the activity log is kept
 }
 
 func (s *ServerSettings) normalize() error {
@@ -40,6 +41,9 @@ func (s *ServerSettings) normalize() error {
 	s.ChunkSize = s.ChunkSize / segSize * segSize
 	if s.ParallelUploads < 1 || s.ParallelUploads > 10 {
 		return errf(400, "parallel uploads must be between 1 and 10")
+	}
+	if s.ActivityDays < 1 || s.ActivityDays > 3650 {
+		return errf(400, "activity history must be kept between 1 and 3650 days")
 	}
 	if s.SessionDays < 1 || s.SessionDays > 365 {
 		return errf(400, "session length must be between 1 and 365 days")
@@ -75,6 +79,7 @@ func (a *App) loadSettings() error {
 		ParallelUploads: 3,
 		SessionDays:     30,
 		BaseURL:         a.cfg.BaseURL,
+		ActivityDays:    90,
 	}
 	var raw string
 	err := a.db.QueryRow(`SELECT value FROM settings WHERE key='server'`).Scan(&raw)
@@ -99,7 +104,7 @@ func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request, _ *User)
 	return writeJSON(w, 200, a.settings())
 }
 
-func (a *App) handlePutSettings(w http.ResponseWriter, r *http.Request, _ *User) error {
+func (a *App) handlePutSettings(w http.ResponseWriter, r *http.Request, me *User) error {
 	var s ServerSettings
 	if err := readJSON(w, r, &s); err != nil {
 		return err
@@ -114,5 +119,6 @@ func (a *App) handlePutSettings(w http.ResponseWriter, r *http.Request, _ *User)
 	a.store.mu.Lock()
 	a.store.s = s
 	a.store.mu.Unlock()
+	a.logEvent(r, Event{Actor: me.ID, Kind: "settings_updated"})
 	return writeJSON(w, 200, s)
 }

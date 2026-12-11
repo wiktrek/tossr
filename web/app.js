@@ -522,6 +522,7 @@ async function loadStatus() {
   const s = await api('GET', '/api/status');
   state.user = s.user; state.setupNeeded = s.setup_needed; state.signup = s.signup;
   state.baseURL = s.base_url; state.chunkSize = s.chunk_size; state.parallelUploads = s.parallel_uploads || 3; state.version = s.version;
+  state.activityDays = s.activity_days;
 }
 
 async function refreshUsage() {
@@ -553,8 +554,9 @@ const routes = [
   [/^\/drops$/, () => dropsPage(), 'app'],
   [/^\/drops\/([^/]+)$/, (m) => dropDetailPage(m[1]), 'app'],
   [/^\/shares$/, () => sharesPage(), 'app'],
+  [/^\/activity$/, () => activityPage(), 'app'],
   [/^\/settings$/, () => settingsPage(), 'app'],
-  [/^\/admin(?:\/(settings))?$/, (m) => adminPage(m[1] || 'users'), 'app'],
+  [/^\/admin(?:\/(settings|activity))?$/, (m) => adminPage(m[1] || 'users'), 'app'],
 ];
 
 let routeSeq = 0;
@@ -603,6 +605,7 @@ function ensureShell() {
         navItem('/', 'folder', 'Files'),
         navItem('/drops', 'inbox', 'Drops'),
         navItem('/shares', 'share', 'Shared links'),
+        navItem('/activity', 'clock', 'Activity'),
         u.is_admin ? navItem('/admin', 'shield', 'Administration') : null,
         navItem('/settings', 'settings', 'Settings')),
       h('div.spacer'),
@@ -992,6 +995,95 @@ async function sharesPage() {
   setMain(head, h('div.card', h('table.table', h('tbody', rows))));
 }
 
+// ---------------------------------------------------------------- activity log
+
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+// one line describing an event; the account it concerns is shown separately in the admin view
+function eventText(e) {
+  const d = e.detail || {};
+  const t = e.target;
+  switch (e.kind) {
+    case 'login': return d.agent ? `Signed in (${d.agent})` : 'Signed in';
+    case 'login_failed': return d.reason === 'disabled' ? 'Sign-in refused: account disabled'
+      : d.reason === 'totp' ? 'Failed sign-in: wrong two-factor code' : 'Failed sign-in: wrong password';
+    case 'signup': return 'Created an account';
+    case 'password_changed': return 'Changed password';
+    case 'session_revoked': return 'Signed out a device';
+    case 'user_created': return `Created user ${t}`;
+    case 'user_updated': return `Changed ${t}${d.changed && d.changed.length ? ': ' + d.changed.join(', ').replaceAll('_', ' ') : ''}`;
+    case 'user_deleted': return `Deleted user ${t} and ${plural(d.files || 0, 'file')}`;
+    case 'password_reset': return `Reset the password of ${t}`;
+    case 'sessions_revoked': return `Signed out ${e.owner || 'a user'} on ${plural(d.count || 0, 'device')}`;
+    case 'settings_updated': return 'Changed server settings';
+    case 'role_created': return `Created role ${t}`;
+    case 'role_updated': return `Changed role ${t}`;
+    case 'role_deleted': return `Deleted role ${t}`;
+    case 'share_created': return `Created a share link for ${t}`;
+    case 'share_deleted': return `Removed the share link for ${t}`;
+    case 'share_download': return `${t} downloaded through the link to ${d.link || t}${d.agent ? ` (${d.agent})` : ''}`;
+    case 'share_upload': return `${plural(d.files || 0, 'file')} (${fmtSize(d.size || 0)}) uploaded through the link to ${t}`;
+    case 'drop_created': return `Created drop ${t}`;
+    case 'drop_deleted': return `Deleted drop ${t}`;
+    case 'drop_upload': return `${d.from || 'Someone'} sent ${plural(d.files || 0, 'file')} (${fmtSize(d.size || 0)}) to ${t}`;
+    case 'webhook_failed': return `Webhook for ${t} failed: ${d.error || 'no response'}`;
+    case 'file_deleted': return `Deleted ${t}`;
+    case 'folder_deleted': return `Deleted folder ${t} with ${plural(d.files || 0, 'file')}`;
+    case 'totp_enabled': return 'Turned on two-factor sign-in';
+    case 'totp_disabled': return 'Turned off two-factor sign-in';
+    case 'totp_reset': return `Turned off two-factor sign-in for ${t}`;
+    case 'recovery_code_used': return `Signed in with a recovery code (${plural(d.left ?? 0, 'code')} left)`;
+    case 'app_password_created': return `Created WebDAV password “${t}”`;
+    case 'app_password_deleted': return `Removed WebDAV password “${t}”`;
+    default: return `${e.kind.replaceAll('_', ' ')}${t ? ': ' + t : ''}`;
+  }
+}
+
+const ACTIVITY_FILTERS = [['', 'Everything'], ['login', 'Sign-ins'], ['share', 'Share links'], ['drop', 'Drops'], ['user', 'User changes']];
+
+// activity table with a kind filter and "load more"; admin adds who/account columns
+function activityView(endpoint, { admin = false } = {}) {
+  const tbody = h('tbody');
+  const more = h('button.btn', { type: 'button' }, 'Load older');
+  const filter = h('select.input', { style: { width: 'auto' } },
+    ACTIVITY_FILTERS.filter(([k]) => admin || k !== 'user').map(([v, l]) => h('option', { value: v }, l)));
+  let last = 0;
+  const who = (e) => e.actor || (e.actor_id ? 'deleted user' : 'visitor');
+  async function load(reset) {
+    if (reset) { last = 0; tbody.replaceChildren(); }
+    const q = new URLSearchParams({ limit: '50' });
+    if (last) q.set('before', last);
+    if (filter.value) q.set('kind', filter.value);
+    let list;
+    try { list = await api('GET', `${endpoint}${endpoint.includes('?') ? '&' : '?'}${q}`); } catch (e) { return fail(e); }
+    for (const e of list) {
+      tbody.append(h(`tr${e.kind.endsWith('_failed') ? '.warn-row' : ''}`,
+        h('td.num', { title: fmtDate(e.at) }, timeAgo(e.at)),
+        admin ? h('td.hide-sm', who(e)) : null,
+        h('td.what', eventText(e)),
+        admin ? h('td.hide-sm.muted', e.owner && e.owner !== e.actor ? e.owner : '') : null,
+        h('td.hide-sm.mono.faint', e.ip)));
+    }
+    if (list.length) last = list[list.length - 1].id;
+    more.classList.toggle('hidden', list.length < 50);
+    if (reset && !list.length) tbody.append(h('tr', h('td', { colspan: 5 }, h('div.empty', h('p', 'Nothing recorded yet.')))));
+  }
+  more.addEventListener('click', () => load(false));
+  filter.addEventListener('change', () => load(true));
+  load(true);
+  return h('div.stack',
+    h('div.row', filter, h('span.grow'), h('span.small.faint', `Kept for ${plural(state.activityDays || 90, 'day')}`)),
+    h('div.card', h('table.table',
+      h('thead', h('tr', h('th.num', 'When'), admin ? h('th.hide-sm', 'By') : null, h('th', 'What'), admin ? h('th.hide-sm', 'Account') : null, h('th.hide-sm', 'Address'))),
+      tbody)),
+    h('div', more));
+}
+
+function activityPage() {
+  document.title = 'Activity · tossr';
+  setMain(h('div.page-head', h('h1', 'Activity')), activityView('/api/activity'));
+}
+
 // ---------------------------------------------------------------- drops (owner)
 
 function dropUrl(d) { return `${baseURL()}/d/${d.slug}`; }
@@ -1310,11 +1402,14 @@ async function adminPage(tab = 'users') {
   if (!isCurrent(seq)) return;
   const tabs = h('div.tabs',
     h(`a${tab === 'users' ? '.active' : ''}`, { href: '/admin', 'data-link': true }, icon('users'), 'Users', h('span.count', data.users.length)),
-    h(`a${tab === 'settings' ? '.active' : ''}`, { href: '/admin/settings', 'data-link': true }, icon('settings'), 'Server settings'));
+    h(`a${tab === 'settings' ? '.active' : ''}`, { href: '/admin/settings', 'data-link': true }, icon('settings'), 'Server settings'),
+    h(`a${tab === 'activity' ? '.active' : ''}`, { href: '/admin/activity', 'data-link': true }, icon('clock'), 'Activity'));
   const head = h('div.page-head',
     h('h1.grow', 'Administration'),
     tab === 'users' ? h('button.btn.primary', { onclick: () => userEditor(null, data.settings) }, icon('plus'), 'Add user') : null);
-  setMain(head, tabs, tab === 'settings' ? serverSettingsView(data.settings) : usersView(data));
+  state.activityDays = data.settings.activity_days;
+  const view = { settings: () => serverSettingsView(data.settings), activity: () => activityView('/api/admin/activity', { admin: true }) }[tab] || (() => usersView(data));
+  setMain(head, tabs, view());
 }
 
 function usersView(data) {
@@ -1385,6 +1480,7 @@ function userMenu(u, me) {
     },
     self || u.must_change_password ? null : { icon: 'refresh', label: 'Require password change', action: () => patch({ must_change_password: true }, 'They’ll have to change it at next login') },
     { icon: 'monitor', label: 'Devices & sessions', action: () => sessionsDialog(u) },
+    { icon: 'clock', label: 'Activity', action: () => userActivityDialog(u) },
     '-',
     self ? null : u.is_admin
       ? { icon: 'user', label: 'Make member', action: () => patch({ is_admin: false }, `${u.username} is now a member`) }
@@ -1400,6 +1496,10 @@ function userMenu(u, me) {
       },
     self ? null : { icon: 'trash', label: 'Delete user', danger: true, action: () => deleteUserDialog(u) },
   ];
+}
+
+function userActivityDialog(u) {
+  modal({ title: `Activity: ${displayName(u)}`, cls: 'wide', body: activityView(`/api/admin/activity?user=${encodeURIComponent(u.id)}`, { admin: true }) });
 }
 
 function deleteUserDialog(u) {
@@ -1512,11 +1612,12 @@ function serverSettingsView(st) {
   const chunk = sizeInput(st.chunk_size, '8');
   const par = h('input.input', { type: 'number', min: '1', max: '10', value: st.parallel_uploads });
   const days = h('input.input', { type: 'number', min: '1', max: '365', value: st.session_days });
+  const actDays = h('input.input', { type: 'number', min: '1', max: '3650', value: st.activity_days });
   const perms = PERM_INFO.map(([k, , label]) => { const c = checkbox(label, st.default_perms[k], k); c.dataset.perm = k; return c; });
   const form = h('form',
     section('General', 'The public URL is used in copied links. Leave empty to use the address in the browser.',
       field('Public URL', baseUrl),
-      h('div.grid2', field('Login lasts (days)', days)),
+      h('div.grid2', field('Login lasts (days)', days), field('Keep activity (days)', actDays)),
       signup),
     section('Uploads', 'Keep the chunk size below your reverse proxy’s request body limit.',
       h('div.grid2',
@@ -1533,7 +1634,7 @@ function serverSettingsView(st) {
       const saved = await api('PUT', '/api/admin/settings', {
         signup: signup.querySelector('input').checked, base_url: baseUrl.value.trim(),
         default_quota: dq.getBytes(), max_file_size: mfs.getBytes(),
-        chunk_size: chunk.getBytes() || 8 << 20, parallel_uploads: +par.value || 3, session_days: +days.value || 30,
+        chunk_size: chunk.getBytes() || 8 << 20, parallel_uploads: +par.value || 3, session_days: +days.value || 30, activity_days: +actDays.value || 90,
         default_perms: Object.fromEntries(perms.map((c) => [c.dataset.perm, c.querySelector('input').checked])),
       });
       Object.assign(state, { signup: saved.signup, baseURL: saved.base_url, chunkSize: saved.chunk_size, parallelUploads: saved.parallel_uploads });

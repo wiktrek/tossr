@@ -369,6 +369,7 @@ dialog.modal::backdrop { background: rgba(8, 8, 12, .5); }
 .segmented input:disabled + span { cursor: not-allowed; opacity: .7; }
 .segmented input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: -2px; }
 tr.dim td { opacity: .55; }
+tr.warn-row td.what { color: var(--warn); }
 .checks { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 details.more > summary { cursor: pointer; color: var(--text-2); list-style: none; display: inline-flex; align-items: center; gap: 6px; user-select: none; }
 details.more > summary::-webkit-details-marker { display: none; }

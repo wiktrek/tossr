@@ -103,17 +103,21 @@ func (a *App) handleCreateShare(w http.ResponseWriter, r *http.Request, u *User)
 	if err != nil {
 		return err
 	}
+	a.logEvent(r, Event{Actor: u.ID, Kind: "share_created", Target: s.TargetName})
 	return writeJSON(w, 200, s)
 }
 
 func (a *App) handleDeleteShare(w http.ResponseWriter, r *http.Request, u *User) error {
-	res, err := a.db.Exec(`DELETE FROM shares WHERE id=? AND user_id=?`, r.PathValue("id"), u.ID)
-	if err != nil {
+	s, err := scanShare(a.db.QueryRow(`SELECT `+shareCols+` FROM shares s WHERE s.id=? AND s.user_id=?`, r.PathValue("id"), u.ID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return errNotFound
+	} else if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
+	if _, err := a.db.Exec(`DELETE FROM shares WHERE id=?`, s.ID); err != nil {
+		return err
 	}
+	a.logEvent(r, Event{Actor: u.ID, Kind: "share_deleted", Target: s.TargetName})
 	return writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -204,10 +208,14 @@ func (a *App) handleUnlockShare(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, 200, map[string]any{"key": a.signKey("share:"+s.Token, 12*time.Hour)})
 }
 
-func (a *App) countDownload(r *http.Request, s *Share) {
+// countDownload counts a download of what (a file name, or the zip) and logs
+// it. Range requests that don't start at 0 are the same download resuming.
+func (a *App) countDownload(r *http.Request, s *Share, what string) {
 	rg := r.Header.Get("Range")
 	if rg == "" || strings.HasPrefix(rg, "bytes=0-") {
 		_, _ = a.db.Exec(`UPDATE shares SET downloads=downloads+1 WHERE id=?`, s.ID)
+		a.logEvent(r, Event{Owner: s.UserID, Kind: "share_download", Target: what,
+			Detail: map[string]any{"link": s.TargetName, "agent": describeAgent(r.UserAgent())}})
 	}
 }
 
@@ -224,7 +232,7 @@ func (a *App) handlePublicShareFile(w http.ResponseWriter, r *http.Request) erro
 		if f.ID == r.PathValue("file") {
 			inline := r.URL.Query().Get("inline") == "1"
 			if !inline {
-				a.countDownload(r, s)
+				a.countDownload(r, s, f.Name)
 			}
 			return a.serveFile(w, r, f, inline)
 		}
@@ -241,6 +249,6 @@ func (a *App) handlePublicShareZip(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	a.countDownload(r, s)
+	a.countDownload(r, s, s.TargetName+".zip")
 	return a.serveZip(w, s.TargetName, files)
 }
