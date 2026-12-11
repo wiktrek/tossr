@@ -233,6 +233,9 @@ func (a *App) handleCreateFolder(w http.ResponseWriter, r *http.Request, u *User
 		ParentID string `json:"parent_id"`
 		Name     string `json:"name"`
 	}
+	if err := requirePerm(u, "organize"); err != nil {
+		return err
+	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
@@ -268,6 +271,9 @@ type movePatch struct {
 
 func (a *App) handleUpdateFolder(w http.ResponseWriter, r *http.Request, u *User) error {
 	var body movePatch
+	if err := requirePerm(u, "organize"); err != nil {
+		return err
+	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
@@ -314,6 +320,9 @@ func (a *App) handleUpdateFolder(w http.ResponseWriter, r *http.Request, u *User
 }
 
 func (a *App) handleDeleteFolder(w http.ResponseWriter, r *http.Request, u *User) error {
+	if err := requirePerm(u, "delete"); err != nil {
+		return err
+	}
 	tx, err := a.db.Begin()
 	if err != nil {
 		return err
@@ -344,6 +353,9 @@ func (a *App) handleDeleteFolder(w http.ResponseWriter, r *http.Request, u *User
 
 func (a *App) handleUpdateFile(w http.ResponseWriter, r *http.Request, u *User) error {
 	var body movePatch
+	if err := requirePerm(u, "organize"); err != nil {
+		return err
+	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
@@ -386,6 +398,9 @@ func (a *App) handleUpdateFile(w http.ResponseWriter, r *http.Request, u *User) 
 }
 
 func (a *App) handleDeleteFile(w http.ResponseWriter, r *http.Request, u *User) error {
+	if err := requirePerm(u, "delete"); err != nil {
+		return err
+	}
 	f, err := a.getFile(u.ID, r.PathValue("id"))
 	if err != nil {
 		return err

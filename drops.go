@@ -377,6 +377,11 @@ func (a *App) handleDeleteSubmission(w http.ResponseWriter, r *http.Request, u *
 		return err
 	}
 	withFiles := r.URL.Query().Get("files") == "1"
+	if withFiles {
+		if err := requirePerm(u, "delete"); err != nil {
+			return err
+		}
+	}
 	var ids []string
 	tx, err := a.db.Begin()
 	if err != nil {

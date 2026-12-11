@@ -87,6 +87,12 @@ func (a *App) handleCreateShare(w http.ResponseWriter, r *http.Request, u *User)
 	if body.MaxDownloads < 0 || body.ExpiresAt < 0 || len(body.Password) > 72 {
 		return errf(400, "invalid share settings")
 	}
+	if d := u.MaxShareDays; d > 0 && !u.IsAdmin {
+		limit := now() + int64(d)*24*3600
+		if body.ExpiresAt == 0 || body.ExpiresAt > limit+60 {
+			return errf(400, "your role allows share links for at most %d days; choose an expiry", d)
+		}
+	}
 	pw := ""
 	if body.Password != "" {
 		var err error

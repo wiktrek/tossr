@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -106,6 +107,9 @@ func newApp(cfg Config) (*App, error) {
 	if err := a.loadSettings(); err != nil {
 		return nil, err
 	}
+	if err := a.ensureRoles(); err != nil {
+		return nil, err
+	}
 	if err := a.loadAssets(); err != nil {
 		return nil, err
 	}
@@ -188,6 +192,8 @@ Usage:
   tossr user add <name> [--admin]   create a user (prints a generated password)
   tossr user passwd <name>          reset a user's password (prints a temporary one)
   tossr user admin <name> on|off    grant / revoke admin
+  tossr user role <name> <role>     assign a role (see: tossr user roles)
+  tossr user roles                  list roles
   tossr user enable|disable <name>  unlock / lock an account
   tossr healthcheck                 exit 0 if the server answers (for Docker)
   tossr version
@@ -215,7 +221,7 @@ Configuration is done with environment variables, see README.md.
 	fail := func(err error) int { fmt.Fprintln(os.Stderr, "error:", err); return 1 }
 	switch args[1] {
 	case "list":
-		rows, err := a.db.Query(`SELECT username, is_admin, quota_bytes, disabled FROM users ORDER BY created_at`)
+		rows, err := a.db.Query(`SELECT u.username, u.is_admin, u.quota_bytes, u.disabled, COALESCE(r.name,'') FROM ` + userJoin + ` ORDER BY u.created_at`)
 		if err != nil {
 			return fail(err)
 		}
@@ -225,8 +231,8 @@ Configuration is done with environment variables, see README.md.
 			var admin bool
 			var quota int64
 			var disabled bool
-			_ = rows.Scan(&name, &admin, &quota, &disabled)
-			role := "user"
+			var role string
+			_ = rows.Scan(&name, &admin, &quota, &disabled, &role)
 			if admin {
 				role = "admin"
 			}
@@ -238,7 +244,7 @@ Configuration is done with environment variables, see README.md.
 			if disabled {
 				state = " (disabled)"
 			}
-			fmt.Printf("%-24s %-6s quota=%s%s\n", name, role, q, state)
+			fmt.Printf("%-24s %-16s quota=%s%s\n", name, role, q, state)
 		}
 		return 0
 	case "add":
@@ -248,8 +254,7 @@ Configuration is done with environment variables, see README.md.
 		admin := len(args) > 3 && args[3] == "--admin"
 		pw := randToken(12)
 		st := a.settings()
-		perms := st.DefaultPerms
-		if _, err := a.createUser(NewUser{Username: args[2], Password: pw, IsAdmin: admin, Quota: st.DefaultQuota, Perms: &perms, MustChangePassword: true}); err != nil {
+		if _, err := a.createUser(NewUser{Username: args[2], Password: pw, IsAdmin: admin, Quota: st.DefaultQuota, MustChangePassword: true}); err != nil {
 			return fail(err)
 		}
 		fmt.Printf("created %s\ntemporary password: %s (must be changed at first login)\n", args[2], pw)
@@ -285,6 +290,33 @@ Configuration is done with environment variables, see README.md.
 			_, _ = a.db.Exec(`DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)`, args[2])
 		}
 		fmt.Println("ok")
+		return 0
+	case "role":
+		if len(args) < 4 {
+			return usage()
+		}
+		role, err := roleByName(a.db, args[3])
+		if err != nil {
+			return fail(err)
+		}
+		res, err := a.db.Exec(`UPDATE users SET role_id=? WHERE username=?`, role.ID, args[2])
+		if err != nil {
+			return fail(err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fail(errors.New("no such user"))
+		}
+		fmt.Println("ok")
+		return 0
+	case "roles":
+		roles, err := listRoles(a.db)
+		if err != nil {
+			return fail(err)
+		}
+		for _, r := range roles {
+			b, _ := json.Marshal(r.Perms)
+			fmt.Printf("%-24s users=%-4d %s\n", r.Name, r.Users, b)
+		}
 		return 0
 	case "admin":
 		if len(args) < 4 {

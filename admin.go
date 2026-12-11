@@ -29,7 +29,7 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request, _ *User) 
 		(SELECT COUNT(*) FROM drops WHERE user_id=u.id),
 		(SELECT COUNT(*) FROM shares WHERE user_id=u.id),
 		(SELECT COUNT(*) FROM sessions WHERE user_id=u.id AND expires_at > ?)
-		FROM users u ORDER BY u.created_at`, now())
+		FROM `+userJoin+` ORDER BY u.created_at`, now())
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (a *App) handleAdminCreateUser(w http.ResponseWriter, r *http.Request, me *
 }
 
 func getUser(q querier, id string) (*User, error) {
-	u, err := scanUser(q.QueryRow(`SELECT `+userCols+` FROM users u WHERE u.id=?`, id))
+	u, err := scanUser(q.QueryRow(`SELECT `+userCols+` FROM `+userJoin+` WHERE u.id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(404, "user not found")
 	}
@@ -87,7 +87,7 @@ func (a *App) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request, me *
 		IsAdmin            *bool   `json:"is_admin"`
 		Disabled           *bool   `json:"disabled"`
 		Quota              *int64  `json:"quota"`
-		Perms              *Perms  `json:"perms"`
+		RoleID             *string `json:"role_id"`
 	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
@@ -144,13 +144,15 @@ func (a *App) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request, me *
 	if body.Quota != nil {
 		u.Quota = max(0, *body.Quota)
 	}
-	if body.Perms != nil {
-		u.Perms = *body.Perms
+	if body.RoleID != nil && *body.RoleID != u.RoleID {
+		if _, err := getRole(tx, *body.RoleID); err != nil {
+			return err
+		}
+		u.RoleID = *body.RoleID
 	}
 	if _, err := tx.Exec(`UPDATE users SET username=?, display_name=?, email=?, must_change_password=?, is_admin=?, disabled=?,
-		quota_bytes=?, can_upload=?, can_drops=?, can_share=? WHERE id=?`,
-		u.Username, u.DisplayName, u.Email, u.MustChangePassword, u.IsAdmin, u.Disabled, u.Quota,
-		u.Perms.Upload, u.Perms.Drops, u.Perms.Share, u.ID); err != nil {
+		quota_bytes=?, role_id=? WHERE id=?`,
+		u.Username, u.DisplayName, u.Email, u.MustChangePassword, u.IsAdmin, u.Disabled, u.Quota, nullable(u.RoleID), u.ID); err != nil {
 		return uniqueErr(err)
 	}
 	if body.Password != nil {
@@ -174,9 +176,12 @@ func (a *App) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request, me *
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	if u, err = getUser(a.db, u.ID); err != nil { // reload the role's permissions
+		return err
+	}
 	var changed []string
 	for k, set := range map[string]bool{"username": body.Username != nil, "profile": body.DisplayName != nil || body.Email != nil,
-		"password": body.Password != nil, "role": body.IsAdmin != nil || body.Perms != nil, "disabled": body.Disabled != nil,
+		"password": body.Password != nil, "role": body.IsAdmin != nil || body.RoleID != nil, "disabled": body.Disabled != nil,
 		"quota": body.Quota != nil, "must_change_password": body.MustChangePassword != nil} {
 		if set {
 			changed = append(changed, k)

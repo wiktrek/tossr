@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/mail"
@@ -23,7 +24,10 @@ type User struct {
 	Disabled           bool   `json:"disabled"`
 	MustChangePassword bool   `json:"must_change_password"`
 	Quota              int64  `json:"quota"`
-	Perms              Perms  `json:"perms"`
+	RoleID             string `json:"role_id"`
+	Role               string `json:"role"`
+	Perms              Perms  `json:"perms"` // effective: everything for admins
+	MaxShareDays       int    `json:"max_share_days"`
 	CreatedAt          int64  `json:"created_at"`
 	LastLoginAt        int64  `json:"last_login_at"`
 }
@@ -33,37 +37,37 @@ func (u *User) can(p string) bool {
 	if u.IsAdmin {
 		return true
 	}
-	switch p {
-	case "upload":
-		return u.Perms.Upload
-	case "drops":
-		return u.Perms.Drops
-	case "share":
-		return u.Perms.Share
-	}
-	return false
+	n, ok := permNames[p]
+	return ok && n.get(&u.Perms)
 }
 
 func requirePerm(u *User, p string) error {
 	if u.can(p) {
 		return nil
 	}
-	msg := map[string]string{
-		"upload": "your account isn't allowed to upload files",
-		"drops":  "your account isn't allowed to create drops",
-		"share":  "your account isn't allowed to create share links",
-	}[p]
-	return errf(403, "%s. Ask an administrator.", msg)
+	return errf(403, "your role doesn't allow you to %s. Ask an administrator.", permNames[p].verb)
 }
 
 const userCols = `u.id, u.username, u.display_name, u.email, u.is_admin, u.disabled, u.must_change_password,
-	u.quota_bytes, u.can_upload, u.can_drops, u.can_share, u.created_at, u.last_login_at`
+	u.quota_bytes, COALESCE(u.role_id,''), COALESCE(r.name,''), COALESCE(r.perms,'{}'), COALESCE(r.max_share_days,0),
+	u.created_at, u.last_login_at`
+
+// userJoin joins the role, for use with userCols.
+const userJoin = `users u LEFT JOIN roles r ON r.id = u.role_id`
 
 func scanUser(s interface{ Scan(...any) error }, extra ...any) (*User, error) {
 	u := &User{}
+	var perms string
 	dst := []any{&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.IsAdmin, &u.Disabled, &u.MustChangePassword,
-		&u.Quota, &u.Perms.Upload, &u.Perms.Drops, &u.Perms.Share, &u.CreatedAt, &u.LastLoginAt}
-	return u, s.Scan(append(dst, extra...)...)
+		&u.Quota, &u.RoleID, &u.Role, &perms, &u.MaxShareDays, &u.CreatedAt, &u.LastLoginAt}
+	if err := s.Scan(append(dst, extra...)...); err != nil {
+		return u, err
+	}
+	_ = json.Unmarshal([]byte(perms), &u.Perms)
+	if u.IsAdmin {
+		u.Perms, u.Role, u.MaxShareDays = allPerms, "Administrator", 0
+	}
+	return u, nil
 }
 
 type ctxKey struct{}
@@ -114,7 +118,7 @@ type NewUser struct {
 	Email              string `json:"email"`
 	IsAdmin            bool   `json:"is_admin"`
 	Quota              int64  `json:"quota"`
-	Perms              *Perms `json:"perms"`
+	RoleID             string `json:"role_id"` // empty: the default role
 	MustChangePassword bool   `json:"must_change_password"`
 }
 
@@ -144,20 +148,22 @@ func (a *App) createUser(n NewUser) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	perms := a.settings().DefaultPerms
-	if n.Perms != nil {
-		perms = *n.Perms
+	role := n.RoleID
+	if role == "" {
+		if role, err = a.defaultRoleID(a.db); err != nil {
+			return nil, err
+		}
+	} else if _, err := getRole(a.db, role); err != nil {
+		return nil, err
 	}
-	u := &User{ID: newID(), Username: n.Username, DisplayName: dn, Email: email, IsAdmin: n.IsAdmin,
-		Quota: max(0, n.Quota), Perms: perms, MustChangePassword: n.MustChangePassword, CreatedAt: now()}
+	id := newID()
 	_, err = a.db.Exec(`INSERT INTO users(id, username, password_hash, display_name, email, is_admin, quota_bytes,
-		can_upload, can_drops, can_share, must_change_password, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		u.ID, u.Username, hash, u.DisplayName, u.Email, u.IsAdmin, u.Quota,
-		perms.Upload, perms.Drops, perms.Share, u.MustChangePassword, u.CreatedAt)
+		role_id, must_change_password, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		id, n.Username, hash, dn, email, n.IsAdmin, max(0, n.Quota), role, n.MustChangePassword, now())
 	if err != nil {
 		return nil, uniqueErr(err)
 	}
-	return u, nil
+	return getUser(a.db, id)
 }
 
 func (a *App) userCount() (int, error) {
@@ -174,7 +180,7 @@ func (a *App) sessionUser(r *http.Request) (*User, error) {
 	var lastSeen int64
 	th := hashToken(c.Value)
 	u, err := scanUser(a.db.QueryRow(`SELECT `+userCols+`, s.last_seen_at
-		FROM sessions s JOIN users u ON u.id = s.user_id
+		FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN roles r ON r.id = u.role_id
 		WHERE s.token_hash=? AND s.expires_at > ? AND u.disabled = 0`, th, now()), &lastSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -294,7 +300,7 @@ func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) error {
 		return errf(409, "already set up")
 	}
 	u, err := a.createUser(NewUser{Username: c.Username, Password: c.Password, DisplayName: c.DisplayName, Email: c.Email,
-		IsAdmin: true, Perms: &Perms{true, true, true}})
+		IsAdmin: true})
 	if err != nil {
 		return err
 	}
@@ -516,6 +522,6 @@ func checkQuota(q querier, userID string, extra int64) error {
 
 // ownerActive reports whether a user exists, isn't disabled and has permission p.
 func ownerActive(q querier, userID, p string) bool {
-	u, err := scanUser(q.QueryRow(`SELECT `+userCols+` FROM users u WHERE u.id=?`, userID))
+	u, err := scanUser(q.QueryRow(`SELECT `+userCols+` FROM `+userJoin+` WHERE u.id=?`, userID))
 	return err == nil && !u.Disabled && u.can(p)
 }

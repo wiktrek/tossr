@@ -10,20 +10,13 @@ import (
 	"sync"
 )
 
-// Perms are per-user feature permissions. Admins implicitly have all of them.
-type Perms struct {
-	Upload bool `json:"upload"` // upload files into their own storage
-	Drops  bool `json:"drops"`  // create / run drop links
-	Share  bool `json:"share"`  // create public share links
-}
-
 // ServerSettings are editable by admins in the UI. Environment variables only
 // provide the initial values; once saved from the UI the database wins.
 type ServerSettings struct {
 	Signup          bool   `json:"signup"`
 	DefaultQuota    int64  `json:"default_quota"`
 	MaxFileSize     int64  `json:"max_file_size"`
-	DefaultPerms    Perms  `json:"default_perms"`
+	DefaultRole     string `json:"default_role"`     // role id for new accounts
 	ChunkSize       int64  `json:"chunk_size"`       // bytes per upload request, multiple of segSize
 	ParallelUploads int    `json:"parallel_uploads"` // files uploaded at once by the browser
 	SessionDays     int    `json:"session_days"`     // login lifetime
@@ -74,7 +67,6 @@ func (a *App) loadSettings() error {
 		Signup:          a.cfg.AllowSignup,
 		DefaultQuota:    a.cfg.DefaultQuota,
 		MaxFileSize:     a.cfg.MaxFileSize,
-		DefaultPerms:    Perms{Upload: true, Drops: true, Share: true},
 		ChunkSize:       a.cfg.ChunkSize,
 		ParallelUploads: 3,
 		SessionDays:     30,
@@ -111,6 +103,11 @@ func (a *App) handlePutSettings(w http.ResponseWriter, r *http.Request, me *User
 	}
 	if err := s.normalize(); err != nil {
 		return err
+	}
+	if s.DefaultRole != "" {
+		if _, err := getRole(a.db, s.DefaultRole); err != nil {
+			return errf(400, "the default role doesn't exist")
+		}
 	}
 	b, _ := json.Marshal(s)
 	if _, err := a.db.Exec(`INSERT INTO settings(key, value) VALUES('server', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(b)); err != nil {

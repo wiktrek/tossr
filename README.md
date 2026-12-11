@@ -5,7 +5,9 @@ Self-hosted file storage with **drops**: public upload links that let anyone sen
 - **Files**: folders, drag & drop (including folders), previews, search, zip download.
 - **Drops**: share `https://files.example.com/d/name` and receive files without the sender needing an account. Limits: file size, files per upload, total size, number of uploads, file types, closing date, password, required name/email.
 - **Share links**: files or folders, with optional password, expiry and download limit.
-- **Accounts**: admin panel with roles, per-user permissions (upload / drops / share links), quotas, disable/enable, password reset with forced change, device sessions.
+- **Accounts**: admin panel, quotas, disable/enable, password reset with forced change, device sessions.
+- **Roles**: define roles such as "Family" or "Guest" with exactly what they may do: upload, organize, delete, drops, drop webhooks, share links, share links that accept uploads, WebDAV, and the longest allowed share link lifetime. Administrators can do everything.
+- **Activity log**: sign-ins and failed attempts, share link downloads, drop uploads, deletions and admin changes, with client addresses. Each user sees their own; admins see everything.
 - **Encrypted at rest**: every file is stored with AES-256-GCM.
 - **Resumable chunked uploads**: works behind proxies with body-size limits (Cloudflare etc.).
 
@@ -90,6 +92,8 @@ tossr user list
 tossr user add alice [--admin]      # prints a temporary password
 tossr user passwd alice             # reset (also re-enables the account)
 tossr user admin alice on|off
+tossr user roles                    # list roles
+tossr user role alice Guest
 tossr user enable|disable alice
 tossr healthcheck
 ```

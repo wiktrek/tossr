@@ -160,6 +160,15 @@ var migrations = []string{
 	CREATE INDEX events_owner ON events(owner_id, id);
 	CREATE INDEX events_actor ON events(actor_id, id);
 	CREATE INDEX events_at ON events(at);`,
+	// 3: roles replace per-user permission switches (data is converted by ensureRoles)
+	`CREATE TABLE roles (
+		id             TEXT PRIMARY KEY,
+		name           TEXT NOT NULL UNIQUE COLLATE NOCASE,
+		perms          TEXT NOT NULL DEFAULT '{}',
+		max_share_days INTEGER NOT NULL DEFAULT 0,
+		created_at     INTEGER NOT NULL
+	);
+	ALTER TABLE users ADD COLUMN role_id TEXT REFERENCES roles(id) ON DELETE SET NULL;`,
 }
 
 func migrate(db *sql.DB) error {

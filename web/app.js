@@ -224,8 +224,9 @@ window.addEventListener('scroll', closeMenu, true);
 function showMenu(anchor, items) {
   closeMenu();
   const m = h('div.menu', { role: 'menu' });
+  // drop hidden items, then separators that would lead, trail or double up
+  items = items.filter(Boolean).filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i + 1] !== '-'));
   for (const it of items) {
-    if (!it) continue;
     if (it === '-') { m.append(h('hr')); continue; }
     m.append(h(`button${it.danger ? '.danger' : ''}`, {
       onclick: (e) => { e.stopPropagation(); closeMenu(); it.action(); },
@@ -556,7 +557,7 @@ const routes = [
   [/^\/shares$/, () => sharesPage(), 'app'],
   [/^\/activity$/, () => activityPage(), 'app'],
   [/^\/settings$/, () => settingsPage(), 'app'],
-  [/^\/admin(?:\/(settings|activity))?$/, (m) => adminPage(m[1] || 'users'), 'app'],
+  [/^\/admin(?:\/(settings|activity|roles))?$/, (m) => adminPage(m[1] || 'users'), 'app'],
 ];
 
 let routeSeq = 0;
@@ -780,7 +781,7 @@ async function filesPage(folderId) {
   const head = h('div.page-head',
     h('div.grow', crumbs),
     h('div.search', icon('search'), searchInp),
-    h('button.btn', { onclick: () => newFolder(folderId, reload) }, icon('folderPlus'), h('span.hide-sm', 'New folder')),
+    can('organize') ? h('button.btn', { onclick: () => newFolder(folderId, reload) }, icon('folderPlus'), h('span.hide-sm', 'New folder')) : null,
     !can('upload') ? null : h('button.btn.icon', {
       title: 'Upload a folder',
       onclick: async () => {
@@ -812,10 +813,10 @@ function renderListing(folders, files, reload, isSearch = false) {
           can('share') ? { icon: 'share', label: 'Share link', action: () => shareDialog({ folder: f }) } : null,
           { icon: 'download', label: 'Download as zip', action: () => { location.href = `/api/folders/${f.id}/zip`; } },
           '-',
-          { icon: 'edit', label: 'Rename', action: () => renameItem('folders', f, reload) },
-          { icon: 'move', label: 'Move', action: () => moveItem('folders', f, reload) },
+          can('organize') ? { icon: 'edit', label: 'Rename', action: () => renameItem('folders', f, reload) } : null,
+          can('organize') ? { icon: 'move', label: 'Move', action: () => moveItem('folders', f, reload) } : null,
           '-',
-          { icon: 'trash', label: 'Delete', danger: true, action: () => deleteItem('folders', f, reload) },
+          can('delete') ? { icon: 'trash', label: 'Delete', danger: true, action: () => deleteItem('folders', f, reload) } : null,
         ])))));
   }
   for (const f of files) {
@@ -833,10 +834,10 @@ function renderListing(folders, files, reload, isSearch = false) {
           can('share') ? { icon: 'share', label: 'Share link', action: () => shareDialog({ file: f }) } : null,
           '-',
           isSearch && f.folder_id ? { icon: 'folder', label: 'Show in folder', action: () => navigate(`/folder/${f.folder_id}`) } : null,
-          { icon: 'edit', label: 'Rename', action: () => renameItem('files', f, reload) },
-          { icon: 'move', label: 'Move', action: () => moveItem('files', f, reload) },
+          can('organize') ? { icon: 'edit', label: 'Rename', action: () => renameItem('files', f, reload) } : null,
+          can('organize') ? { icon: 'move', label: 'Move', action: () => moveItem('files', f, reload) } : null,
           '-',
-          { icon: 'trash', label: 'Delete', danger: true, action: () => deleteItem('files', f, reload) },
+          can('delete') ? { icon: 'trash', label: 'Delete', danger: true, action: () => deleteItem('files', f, reload) } : null,
         ])))));
   }
   return h('div.card', h('table.table',
@@ -949,7 +950,11 @@ async function shareDialog({ file, folder }) {
     h('div.small.faint', shareMeta(s)))));
   renderLinks();
 
-  const exp = h('select.input', EXPIRY_OPTS.map(([v, l]) => h('option', { value: v }, l)));
+  const maxSecs = state.user.is_admin ? 0 : (state.user.max_share_days || 0) * 86400;
+  const expOpts = maxSecs ? [...EXPIRY_OPTS.filter(([v]) => +v > 0 && +v < maxSecs), [String(maxSecs), `${plural(state.user.max_share_days, 'day')} (longest allowed)`]] : EXPIRY_OPTS;
+  const exp = h('select.input', expOpts.map(([v, l]) => h('option', { value: v }, l)));
+  const resetExp = () => { exp.value = maxSecs ? String(maxSecs) : '0'; };
+  resetExp();
   const maxd = h('input.input', { type: 'number', min: '0', placeholder: 'Unlimited downloads' });
   const pw = h('input.input', { type: 'text', placeholder: 'No password', autocomplete: 'off' });
   const opts = h('details.more', h('summary', 'Options'), h('div.stack', { style: { marginTop: '10px' } }, h('div.grid2', exp, maxd), pw));
@@ -964,7 +969,7 @@ async function shareDialog({ file, folder }) {
         });
         await copyText(`${baseURL()}/s/${s.token}`, 'Link');
         list = [s, ...list]; renderLinks();
-        pw.value = ''; maxd.value = ''; exp.value = '0'; opts.open = false;
+        pw.value = ''; maxd.value = ''; resetExp(); opts.open = false;
       } catch (err) { fail(err); } finally { create.disabled = false; }
     },
   }, icon('share'), 'Create link');
@@ -1251,7 +1256,7 @@ async function dropDetailPage(id) {
         s.email ? { icon: 'mail', label: 'Copy email', action: () => copyText(s.email, 'Email') } : null,
         '-',
         { icon: 'x', label: 'Remove from list', action: async () => { try { await api('DELETE', `/api/submissions/${s.id}`); route(); } catch (e) { fail(e); } } },
-        {
+        can('delete') && {
           icon: 'trash', label: 'Delete with files', danger: true,
           action: async () => {
             if (!(await confirmDialog('Delete this upload and its files?', 'The files are permanently deleted.'))) return;
@@ -1286,18 +1291,93 @@ function sessionRow(s, onRevoke) {
     onRevoke && !s.current ? h('button.btn.sm', { type: 'button', onclick: () => onRevoke(s) }, 'Sign out') : null);
 }
 
+// permission key, label in the role editor, short form for summaries, group
 const PERM_INFO = [
-  ['upload', 'upload', 'Upload files'],
-  ['drops', 'inbox', 'Create drops'],
-  ['share', 'share', 'Create share links'],
+  ['upload', 'Upload files', 'upload', 'Files'],
+  ['organize', 'Create folders, rename and move', 'organize', 'Files'],
+  ['delete', 'Delete files and folders', 'delete', 'Files'],
+  ['share', 'Create share links', 'share', 'Sharing'],
+  ['share_upload', 'Share links that accept uploads', 'upload links', 'Sharing'],
+  ['drops', 'Create drops', 'drops', 'Drops'],
+  ['webhooks', 'Drop webhooks', 'webhooks', 'Drops'],
+  ['webdav', 'WebDAV access', 'WebDAV', 'Access'],
 ];
 
-function permText(u) {
-  if (u.is_admin) return 'Everything';
-  const on = PERM_INFO.filter(([k]) => u.perms[k]).map(([, , label]) => label.toLowerCase());
+function permText(perms, isAdmin = false) {
+  if (isAdmin) return 'Everything';
+  const on = PERM_INFO.filter(([k]) => perms[k]).map(([, , short]) => short);
   if (!on.length) return 'Read only';
+  if (on.length === PERM_INFO.length) return 'Everything except administration';
   const s = on.join(', ');
   return s[0].toUpperCase() + s.slice(1);
+}
+
+let adminRoles = { roles: [], default_role: '' };
+
+function roleSelect(current, { admin = false, isAdmin = false, disabled = false } = {}) {
+  const sel = h('select.input', { disabled },
+    admin ? h('option', { value: '@admin', selected: isAdmin }, 'Administrator') : null,
+    adminRoles.roles.map((r) => h('option', { value: r.id, selected: !isAdmin && r.id === current }, r.name)));
+  return sel;
+}
+
+function rolesView() {
+  const rows = adminRoles.roles.map((r) => h('tr.clickable', { onclick: () => roleEditor(r) },
+    h('td', h('div.row', h('span.label', r.name), r.id === adminRoles.default_role ? h('span.badge.tag', 'default') : null)),
+    h('td.hide-sm.small.muted', permText(r.perms), r.max_share_days ? `; links up to ${plural(r.max_share_days, 'day')}` : ''),
+    h('td.num', plural(r.users, 'user')),
+    h('td.actions', menuButton(() => [
+      { icon: 'edit', label: 'Edit role', action: () => roleEditor(r) },
+      { icon: 'plus', label: 'Duplicate', action: () => roleEditor({ ...r, id: null, name: `${r.name} copy` }) },
+      '-',
+      r.id === adminRoles.default_role ? null : { icon: 'trash', label: 'Delete role', danger: true, action: () => deleteRoleDialog(r) },
+    ]))));
+  return h('div.stack',
+    h('p.muted', 'Roles decide what accounts can do. Administrators can do everything and manage the server.'),
+    h('div.card', h('table.table',
+      h('thead', h('tr', h('th', 'Role'), h('th.hide-sm', 'Allows'), h('th.num', 'Accounts'), h('th'))),
+      h('tbody', rows))));
+}
+
+function roleEditor(r) {
+  const isNew = !r || !r.id;
+  r = r || { name: '', perms: { upload: true, organize: true, delete: true, share: true, share_upload: false, drops: true, webhooks: false, webdav: false }, max_share_days: 0 };
+  const name = h('input.input', { value: r.name, required: true, maxlength: 40, placeholder: 'e.g. Family' });
+  const boxes = PERM_INFO.map(([k, label]) => { const c = checkbox(label, r.perms[k], k); c.dataset.perm = k; return c; });
+  const days = h('input.input', { type: 'number', min: '0', max: '3650', value: r.max_share_days || '', placeholder: 'No limit' });
+  const groups = [...new Set(PERM_INFO.map((p) => p[3]))].map((g) => h('div.stack', { style: { gap: '6px' } },
+    h('div.section-title', g),
+    boxes.filter((b) => PERM_INFO.find((p) => p[0] === b.dataset.perm)[3] === g),
+    g === 'Sharing' ? h('label.field', { style: { maxWidth: '220px', marginTop: '4px' } }, h('span', 'Longest link lifetime (days)'), days) : null));
+  modal({
+    title: isNew ? 'New role' : `Edit ${r.name}`,
+    body: [field('Name', name), h('div.grid2', { style: { gap: '18px 24px' } }, groups)],
+    actions: [{ label: 'Cancel' }, {
+      label: isNew ? 'Create role' : 'Save', primary: true, submit: true,
+      onClick: async () => {
+        const payload = {
+          name: name.value.trim(), max_share_days: +days.value || 0,
+          perms: Object.fromEntries(boxes.map((c) => [c.dataset.perm, c.querySelector('input').checked])),
+        };
+        if (isNew) await api('POST', '/api/admin/roles', payload); else await api('PUT', `/api/admin/roles/${r.id}`, payload);
+        toast(isNew ? 'Role created' : 'Role saved');
+        route();
+      },
+    }],
+  });
+}
+
+function deleteRoleDialog(r) {
+  const others = adminRoles.roles.filter((x) => x.id !== r.id);
+  const sel = h('select.input', others.map((x) => h('option', { value: x.id, selected: x.id === adminRoles.default_role }, x.name)));
+  modal({
+    title: `Delete ${r.name}?`,
+    body: r.users ? [h('p.muted', `${plural(r.users, 'account')} ${r.users === 1 ? 'has' : 'have'} this role.`), field('Move them to', sel)] : h('p.muted', 'No accounts use this role.'),
+    actions: [{ label: 'Cancel' }, {
+      label: 'Delete role', danger: true,
+      onClick: async () => { await api('DELETE', `/api/admin/roles/${r.id}?move_to=${encodeURIComponent(sel.value)}`); toast('Role deleted'); route(); },
+    }],
+  });
 }
 
 // settings-page section: label column on the left, content on the right
@@ -1345,8 +1425,8 @@ async function settingsPage() {
     h('div',
       section('Account', null, h('dl.kv',
         h('dt', 'Username'), h('dd', u.username),
-        h('dt', 'Role'), h('dd', u.is_admin ? 'Administrator' : 'Member'),
-        h('dt', 'Can'), h('dd', permText(u)),
+        h('dt', 'Role'), h('dd', u.is_admin ? 'Administrator' : u.role || 'None'),
+        h('dt', 'Can'), h('dd', permText(u.perms, u.is_admin)),
         h('dt', 'Storage'), h('dd', u.quota ? `${fmtSize(u.used)} of ${fmtSize(u.quota)}` : `${fmtSize(u.used)}, no quota`))),
       section('Profile', 'Shown to people who use your drops.', profile),
       section('Password', 'Changing it signs out your other devices.', pwForm),
@@ -1398,17 +1478,24 @@ async function adminPage(tab = 'users') {
   const seq = routeSeq;
   if (!state.user.is_admin) return navigate('/', true);
   document.title = 'Administration · tossr';
-  const data = await api('GET', '/api/admin/users');
+  const [data, roles] = await Promise.all([api('GET', '/api/admin/users'), api('GET', '/api/admin/roles')]);
   if (!isCurrent(seq)) return;
+  adminRoles = roles;
   const tabs = h('div.tabs',
     h(`a${tab === 'users' ? '.active' : ''}`, { href: '/admin', 'data-link': true }, icon('users'), 'Users', h('span.count', data.users.length)),
+    h(`a${tab === 'roles' ? '.active' : ''}`, { href: '/admin/roles', 'data-link': true }, icon('shield'), 'Roles', h('span.count', roles.roles.length)),
     h(`a${tab === 'settings' ? '.active' : ''}`, { href: '/admin/settings', 'data-link': true }, icon('settings'), 'Server settings'),
     h(`a${tab === 'activity' ? '.active' : ''}`, { href: '/admin/activity', 'data-link': true }, icon('clock'), 'Activity'));
   const head = h('div.page-head',
     h('h1.grow', 'Administration'),
-    tab === 'users' ? h('button.btn.primary', { onclick: () => userEditor(null, data.settings) }, icon('plus'), 'Add user') : null);
+    tab === 'users' ? h('button.btn.primary', { onclick: () => userEditor(null, data.settings) }, icon('plus'), 'Add user') : null,
+    tab === 'roles' ? h('button.btn.primary', { onclick: () => roleEditor(null) }, icon('plus'), 'New role') : null);
   state.activityDays = data.settings.activity_days;
-  const view = { settings: () => serverSettingsView(data.settings), activity: () => activityView('/api/admin/activity', { admin: true }) }[tab] || (() => usersView(data));
+  const view = {
+    settings: () => serverSettingsView(data.settings),
+    roles: () => rolesView(),
+    activity: () => activityView('/api/admin/activity', { admin: true }),
+  }[tab] || (() => usersView(data));
   setMain(head, tabs, view());
 }
 
@@ -1440,14 +1527,13 @@ function usersView(data) {
   return h('div.stack', { style: { gap: '16px' } }, down, stats,
     h('div.row', h('div.search', { style: { width: '280px' } }, icon('search'), filter)),
     h('div.card', h('table.table',
-      h('thead', h('tr', h('th', 'User'), h('th.hide-sm', 'Permissions'), h('th.hide-sm', 'Storage'), h('th.hide-sm', 'Last login'), h('th'))),
+      h('thead', h('tr', h('th', 'User'), h('th.hide-sm', 'Role'), h('th.hide-sm', 'Storage'), h('th.hide-sm', 'Last login'), h('th'))),
       tbody)));
 }
 
 function userRow(u, me) {
   const pct = u.quota ? Math.min(100, (u.used / u.quota) * 100) : 0;
   const status = [
-    u.is_admin ? h('span.badge.tag', 'admin') : null,
     u.disabled ? h('span.badge.danger', 'Disabled') : null,
     u.must_change_password ? h('span.badge.warn', 'Must change password') : null,
   ];
@@ -1456,7 +1542,7 @@ function userRow(u, me) {
       h('div', { style: { minWidth: 0 } },
         h('div.row.wrap', { style: { gap: '6px' } }, h('span.label', displayName(u)), u.id === me ? h('span.faint.small', '(you)') : null, status),
         h('div.small.faint.ellipsis', `@${u.username}${u.email ? ' · ' + u.email : ''}`)))),
-    h('td.hide-sm.small.muted', permText(u)),
+    h('td.hide-sm.small', { title: permText(u.perms, u.is_admin) }, u.is_admin ? 'Administrator' : (u.role || h('span.faint', 'no role'))),
     h('td.hide-sm', { style: { minWidth: '150px' } },
       h('div.small', fmtSize(u.used), h('span.faint', u.quota ? ` / ${fmtSize(u.quota)}` : ' · unlimited')),
       u.quota ? h(`div.meter${pct > 95 ? '.danger' : pct > 80 ? '.warn' : ''}`, { style: { margin: '4px 0 0' } }, h('div', { style: { width: pct + '%' } })) : null),
@@ -1536,8 +1622,7 @@ async function sessionsDialog(u) {
 
 function userEditor(u, settings) {
   const isNew = !u;
-  const defaults = (settings && settings.default_perms) || { upload: true, drops: true, share: true };
-  u = u || { username: '', display_name: '', email: '', is_admin: false, disabled: false, must_change_password: true, quota: (settings && settings.default_quota) || 0, perms: defaults };
+  u = u || { username: '', display_name: '', email: '', is_admin: false, disabled: false, must_change_password: true, quota: (settings && settings.default_quota) || 0, role_id: adminRoles.default_role };
   const self = u.id === state.user.id;
 
   const username = h('input.input', { value: u.username, autocomplete: 'off', required: true, placeholder: 'e.g. anna' });
@@ -1547,17 +1632,15 @@ function userEditor(u, settings) {
   const gen = h('button.btn', { type: 'button', onclick: () => { pw.value = `${Math.random().toString(36).slice(2, 6)}-${Math.random().toString(36).slice(2, 6)}-${Math.random().toString(36).slice(2, 6)}`; } }, icon('refresh'), 'Generate');
   const mustChange = checkbox('Change at next login', u.must_change_password);
 
-  const role = h('div.segmented',
-    ['member', 'admin'].map((r) => h('label', h('input', { type: 'radio', name: 'role', value: r, checked: (r === 'admin') === u.is_admin, disabled: self }),
-      h('span', icon(r === 'admin' ? 'shield' : 'user'), r === 'admin' ? 'Administrator' : 'Member'))));
-  const permBoxes = PERM_INFO.map(([k, , label]) => { const c = checkbox(label, u.perms[k], k); c.dataset.perm = k; return c; });
+  const role = roleSelect(u.role_id || adminRoles.default_role, { admin: true, isAdmin: u.is_admin, disabled: self && u.is_admin });
+  const roleHint = h('div.hint');
   const quota = sizeInput(u.quota, 'Unlimited');
   const disabled = isNew || self ? null : checkbox('Account disabled', u.disabled);
 
-  const isAdmin = () => role.querySelector('input:checked').value === 'admin';
+  const isAdmin = () => role.value === '@admin';
   const syncRole = () => {
-    const adm = isAdmin();
-    permBoxes.forEach((c) => { const i = c.querySelector('input'); i.disabled = adm; c.style.opacity = adm ? 0.55 : 1; if (adm) i.checked = true; });
+    const r = adminRoles.roles.find((x) => x.id === role.value);
+    roleHint.textContent = isAdmin() ? 'Can do everything, including managing users and server settings.' : r ? permText(r.perms) : '';
   };
   role.addEventListener('change', syncRole);
   syncRole();
@@ -1566,10 +1649,7 @@ function userEditor(u, settings) {
     h('div.grid2', field('Username', username), field('Display name', dname), field('Email', email), field('Storage quota', quota)),
     field(isNew ? 'Password' : 'New password', h('div.inline-group', pw, gen)),
     mustChange,
-    h('div.section-title', 'Role'),
-    role,
-    h('div.section-title', 'Permissions'),
-    h('div.checks', permBoxes),
+    h('label.field', h('span', 'Role'), role, roleHint),
     disabled,
   ];
 
@@ -1578,12 +1658,12 @@ function userEditor(u, settings) {
     actions: [{ label: 'Cancel' }, {
       label: isNew ? 'Create user' : 'Save changes', primary: true, submit: true,
       onClick: async () => {
-        const perms = Object.fromEntries(permBoxes.map((c) => [c.dataset.perm, c.querySelector('input').checked]));
         const payload = {
           username: username.value.trim(), display_name: dname.value, email: email.value.trim(),
-          is_admin: isAdmin(), perms, quota: quota.getBytes(),
+          is_admin: isAdmin(), quota: quota.getBytes(),
           must_change_password: mustChange.querySelector('input').checked,
         };
+        if (!isAdmin()) payload.role_id = role.value;
         if (isNew) {
           if (!pw.value) { toast('Enter or generate a password', 'error'); return false; }
           payload.password = pw.value;
@@ -1613,7 +1693,7 @@ function serverSettingsView(st) {
   const par = h('input.input', { type: 'number', min: '1', max: '10', value: st.parallel_uploads });
   const days = h('input.input', { type: 'number', min: '1', max: '365', value: st.session_days });
   const actDays = h('input.input', { type: 'number', min: '1', max: '3650', value: st.activity_days });
-  const perms = PERM_INFO.map(([k, , label]) => { const c = checkbox(label, st.default_perms[k], k); c.dataset.perm = k; return c; });
+  const defRole = roleSelect(adminRoles.default_role);
   const form = h('form',
     section('General', 'The public URL is used in copied links. Leave empty to use the address in the browser.',
       field('Public URL', baseUrl),
@@ -1625,8 +1705,7 @@ function serverSettingsView(st) {
         field('Chunk size', chunk),
         field('Parallel uploads', par))),
     section('New users', 'Defaults for accounts created from now on.',
-      h('div.grid2', field('Default quota', dq)),
-      h('div.checks', perms)),
+      h('div.grid2', field('Role', defRole), field('Default quota', dq))),
     h('section.section', h('div'), h('div', h('button.btn.primary', { type: 'submit' }, 'Save settings'))));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1635,7 +1714,7 @@ function serverSettingsView(st) {
         signup: signup.querySelector('input').checked, base_url: baseUrl.value.trim(),
         default_quota: dq.getBytes(), max_file_size: mfs.getBytes(),
         chunk_size: chunk.getBytes() || 8 << 20, parallel_uploads: +par.value || 3, session_days: +days.value || 30, activity_days: +actDays.value || 90,
-        default_perms: Object.fromEntries(perms.map((c) => [c.dataset.perm, c.querySelector('input').checked])),
+        default_role: defRole.value,
       });
       Object.assign(state, { signup: saved.signup, baseURL: saved.base_url, chunkSize: saved.chunk_size, parallelUploads: saved.parallel_uploads });
       toast('Saved');
