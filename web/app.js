@@ -1,4 +1,6 @@
-// tossr — single-file frontend, no build step.
+// tossr frontend, no build step.
+
+import { qrSvg, qrPng } from './qr.js';
 
 // ---------------------------------------------------------------- utilities
 
@@ -45,6 +47,7 @@ const ICONS = {
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/>',
+  qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>',
   hdd: '<path d="M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01"/>',
 };
 
@@ -341,13 +344,36 @@ function sizeInput(bytes, placeholder = 'No limit') {
   return el;
 }
 
-function linkBox(url) {
+function linkBox(url, name) {
   return h('div.linkbox',
     h('input.input', { value: url, readonly: true, onclick: (e) => e.target.select(), 'data-select': 'no' }),
-    h('button.btn', { type: 'button', onclick: () => copyText(url) }, icon('copy'), 'Copy'));
+    h('button.btn', { type: 'button', onclick: () => copyText(url) }, icon('copy'), 'Copy'),
+    h('button.btn.icon', { type: 'button', title: 'QR code', 'aria-label': 'QR code', onclick: () => qrDialog(url, name) }, icon('qr')));
 }
 
 const baseURL = () => state.baseURL || location.origin;
+
+function saveBlob(blob, name) {
+  const a = h('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// QR code for a link, with copy and download; name is used for the file name
+function qrDialog(url, name) {
+  const file = (name || 'link').replace(/[^\w.-]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'link';
+  modal({
+    title: 'QR code',
+    body: [
+      h('div.qr', { html: qrSvg(url) }),
+      h('p.small.muted.mono', { style: { textAlign: 'center', wordBreak: 'break-all' } }, url),
+    ],
+    actions: [
+      { label: 'SVG', onClick: () => { saveBlob(new Blob([qrSvg(url)], { type: 'image/svg+xml' }), `${file}-qr.svg`); return false; } },
+      { label: 'Download PNG', primary: true, onClick: async () => { saveBlob(await qrPng(url), `${file}-qr.png`); return false; } },
+    ],
+  });
+}
 
 // ---------------------------------------------------------------- chunked uploader
 
@@ -941,6 +967,7 @@ async function shareDialog({ file, folder }) {
     h('div.linkbox',
       h('input.input', { value: `${baseURL()}/s/${s.token}`, readonly: true, onclick: (e) => e.target.select(), 'data-select': 'no' }),
       h('button.btn.icon', { type: 'button', title: 'Copy', onclick: () => copyText(`${baseURL()}/s/${s.token}`) }, icon('copy')),
+      h('button.btn.icon', { type: 'button', title: 'QR code', onclick: () => qrDialog(`${baseURL()}/s/${s.token}`, target.name) }, icon('qr')),
       h('button.btn.icon.danger', {
         type: 'button', title: 'Remove link',
         onclick: async () => {
@@ -990,6 +1017,7 @@ async function sharesPage() {
       h('div', { style: { minWidth: 0 } }, h('div.label', s.target_name), h('div.small.faint.ellipsis', shareMeta(s))))),
     h('td.actions', h('div.row', { style: { gap: '2px' } },
       h('button.btn.ghost.icon.sm', { title: 'Copy link', onclick: () => copyText(`${baseURL()}/s/${s.token}`) }, icon('copy')),
+      h('button.btn.ghost.icon.sm', { title: 'QR code', onclick: () => qrDialog(`${baseURL()}/s/${s.token}`, s.target_name) }, icon('qr')),
       h('button.btn.ghost.icon.sm', {
         title: 'Remove link',
         onclick: async () => {
@@ -1264,7 +1292,7 @@ async function dropDetailPage(id) {
     ]));
 
   const top = h('div.card.pad.stack', { style: { gap: '8px' } },
-    linkBox(dropUrl(d)),
+    linkBox(dropUrl(d), d.slug),
     h('div.small.muted', dropSummary(d), d.folder_path ? ` · saved to ${d.folder_path.join(' / ')}` : ''));
 
   const subs = submissions.length ? submissions.map((s) => h('div.card.sub',
