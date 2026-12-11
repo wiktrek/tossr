@@ -127,6 +127,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("PUT /api/drops/{id}", a.authed(a.handleUpdateDrop))
 	m.HandleFunc("DELETE /api/drops/{id}", a.authed(a.handleDeleteDrop))
 	m.HandleFunc("DELETE /api/submissions/{id}", a.authed(a.handleDeleteSubmission))
+	m.HandleFunc("POST /api/drops/{id}/webhook-test", a.authed(a.handleTestWebhook))
 
 	// admin
 	m.HandleFunc("GET /api/admin/users", a.admin(a.handleAdminUsers))

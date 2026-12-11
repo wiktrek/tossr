@@ -1110,6 +1110,7 @@ function dropSummary(d) {
   if (d.allowed_types) p.push(d.allowed_types.split(',').join(' '));
   if (d.has_password) p.push('password');
   if (d.expires_at) p.push(timeLeft(d.expires_at));
+  if (d.webhook_url) p.push('webhook');
   return p.join(' · ');
 }
 
@@ -1134,6 +1135,8 @@ async function dropsPage() {
     h('td.actions', h('button.btn.sm', { onclick: (e) => { e.stopPropagation(); copyText(dropUrl(d)); } }, icon('copy'), h('span.hide-sm', 'Copy link')))));
   setMain(head, h('div.card', h('table.table', h('tbody', rows))));
 }
+
+const WEBHOOK_FORMATS = [['auto', 'Detect'], ['ntfy', 'ntfy'], ['discord', 'Discord'], ['slack', 'Slack'], ['gotify', 'Gotify'], ['json', 'JSON']];
 
 function dropEditor(d) {
   const isNew = !d;
@@ -1172,6 +1175,25 @@ function dropEditor(d) {
   const subf = checkbox('Folder per upload', d.subfolders);
   const val = (c) => c.querySelector('input').checked;
 
+  // notifications
+  const hookUrl = h('input.input', { type: 'url', value: d.webhook_url || '', placeholder: 'https://ntfy.sh/my-topic' });
+  const hookFmt = h('select.input', { style: { width: 'auto' } }, WEBHOOK_FORMATS.map(([v, l]) => h('option', { value: v, selected: v === (d.webhook_format || 'auto') }, l)));
+  const hookTest = h('button.btn', {
+    type: 'button',
+    onclick: async () => {
+      hookTest.disabled = true;
+      try {
+        const r = await api('POST', `/api/drops/${isNew ? 'new' : d.id}/webhook-test`, { url: hookUrl.value, format: hookFmt.value, title: title.value });
+        toast(`Test sent (${WEBHOOK_FORMATS.find(([v]) => v === r.format)[1]})`);
+      } catch (e) { fail(e); } finally { hookTest.disabled = false; }
+    },
+  }, 'Send test');
+  const hooks = can('webhooks') || d.webhook_url ? h('details.more', { open: !!d.webhook_url },
+    h('summary', 'Notifications'),
+    h('div.stack', { style: { marginTop: '12px' } },
+      h('label.field', h('span', 'Webhook URL'), h('div.inline-group', hookUrl, hookFmt, hookTest),
+        h('span.hint', 'Called when someone finishes sending files. ntfy, Discord, Slack and Gotify URLs are recognised; anything else receives JSON.')))) : null;
+
   const more = h('details.more', { open: !isNew },
     h('summary', 'Limits & options'),
     h('div.stack', { style: { marginTop: '12px', gap: '14px' } },
@@ -1189,7 +1211,7 @@ function dropEditor(d) {
 
   modal({
     title: isNew ? 'New drop' : 'Edit drop', cls: 'wide',
-    body: [field('Title', title), field('Description', desc), more],
+    body: [field('Title', title), field('Description', desc), more, hooks],
     actions: [{ label: 'Cancel' }, {
       label: isNew ? 'Create' : 'Save', primary: true, submit: true,
       onClick: async () => {
@@ -1199,6 +1221,7 @@ function dropEditor(d) {
           max_files: +maxFiles.value || 0, max_submissions: +maxSubs.value || 0, allowed_types: types.value,
           expires_at: expires.value ? Math.floor(new Date(expires.value).getTime() / 1000) : 0,
           require_name: val(reqName), require_email: val(reqEmail), allow_message: val(allowMsg), subfolders: val(subf), active: d.active,
+          webhook_url: hookUrl.value.trim(), webhook_format: hookFmt.value,
         };
         if (pw.value) payload.password = pw.value;
         else if (clearPw && val(clearPw)) payload.password = '';

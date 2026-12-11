@@ -32,6 +32,8 @@ type Drop struct {
 	AllowMessage   bool   `json:"allow_message"`
 	Subfolders     bool   `json:"subfolders"`
 	Active         bool   `json:"active"`
+	WebhookURL     string `json:"webhook_url"`
+	WebhookFormat  string `json:"webhook_format"`
 	CreatedAt      int64  `json:"created_at"`
 
 	// computed
@@ -43,7 +45,7 @@ type Drop struct {
 
 const dropCols = `d.id, d.user_id, d.slug, d.title, d.description, COALESCE(d.folder_id,''), d.password_hash, d.expires_at,
 	d.max_file_size, d.max_files, d.max_submissions, d.max_total_size, d.allowed_types, d.require_name, d.require_email,
-	d.allow_message, d.subfolders, d.active, d.created_at,
+	d.allow_message, d.subfolders, d.active, d.webhook_url, d.webhook_format, d.created_at,
 	(SELECT COUNT(*) FROM submissions s WHERE s.drop_id=d.id),
 	COALESCE((SELECT SUM(total_size) FROM submissions s WHERE s.drop_id=d.id),0) +
 	COALESCE((SELECT SUM(size) FROM uploads u WHERE u.drop_id=d.id),0)`
@@ -52,7 +54,7 @@ func scanDrop(s interface{ Scan(...any) error }) (*Drop, error) {
 	d := &Drop{}
 	err := s.Scan(&d.ID, &d.UserID, &d.Slug, &d.Title, &d.Description, &d.FolderID, &d.PasswordHash, &d.ExpiresAt,
 		&d.MaxFileSize, &d.MaxFiles, &d.MaxSubmissions, &d.MaxTotalSize, &d.AllowedTypes, &d.RequireName, &d.RequireEmail,
-		&d.AllowMessage, &d.Subfolders, &d.Active, &d.CreatedAt, &d.SubmissionCount, &d.BytesReceived)
+		&d.AllowMessage, &d.Subfolders, &d.Active, &d.WebhookURL, &d.WebhookFormat, &d.CreatedAt, &d.SubmissionCount, &d.BytesReceived)
 	d.HasPassword = d.PasswordHash != ""
 	return d, err
 }
@@ -105,6 +107,8 @@ type dropForm struct {
 	AllowMessage   bool    `json:"allow_message"`
 	Subfolders     bool    `json:"subfolders"`
 	Active         bool    `json:"active"`
+	WebhookURL     string  `json:"webhook_url"`
+	WebhookFormat  string  `json:"webhook_format"`
 }
 
 func normalizeTypes(s string) string {
@@ -172,6 +176,10 @@ func (f *dropForm) validate() error {
 		return errf(400, "password is too long")
 	}
 	f.AllowedTypes = normalizeTypes(f.AllowedTypes)
+	var err error
+	if f.WebhookURL, f.WebhookFormat, err = validateWebhook(f.WebhookURL, f.WebhookFormat); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -208,7 +216,12 @@ func (a *App) saveDrop(w http.ResponseWriter, r *http.Request, u *User, existing
 
 	d := existing
 	if d == nil {
-		d = &Drop{ID: newID(), UserID: u.ID, CreatedAt: now()}
+		d = &Drop{ID: newID(), UserID: u.ID, CreatedAt: now(), WebhookFormat: "auto"}
+	}
+	if (f.WebhookURL != d.WebhookURL || f.WebhookFormat != d.WebhookFormat) && f.WebhookURL != "" {
+		if err := requirePerm(u, "webhooks"); err != nil {
+			return err
+		}
 	}
 	if f.Slug == "" {
 		if d.Slug == "" {
@@ -245,15 +258,17 @@ func (a *App) saveDrop(w http.ResponseWriter, r *http.Request, u *User, existing
 		}
 	}
 	args := []any{f.Slug, f.Title, f.Description, nullable(folder), pw, f.ExpiresAt, f.MaxFileSize, f.MaxFiles,
-		f.MaxSubmissions, f.MaxTotalSize, f.AllowedTypes, f.RequireName, f.RequireEmail, f.AllowMessage, f.Subfolders, f.Active}
+		f.MaxSubmissions, f.MaxTotalSize, f.AllowedTypes, f.RequireName, f.RequireEmail, f.AllowMessage, f.Subfolders, f.Active,
+		f.WebhookURL, f.WebhookFormat}
 	if existing == nil {
 		_, err = tx.Exec(`INSERT INTO drops(slug, title, description, folder_id, password_hash, expires_at, max_file_size, max_files,
-			max_submissions, max_total_size, allowed_types, require_name, require_email, allow_message, subfolders, active, id, user_id, created_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, append(args, d.ID, u.ID, d.CreatedAt)...)
+			max_submissions, max_total_size, allowed_types, require_name, require_email, allow_message, subfolders, active,
+			webhook_url, webhook_format, id, user_id, created_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, append(args, d.ID, u.ID, d.CreatedAt)...)
 	} else {
 		_, err = tx.Exec(`UPDATE drops SET slug=?, title=?, description=?, folder_id=?, password_hash=?, expires_at=?, max_file_size=?,
 			max_files=?, max_submissions=?, max_total_size=?, allowed_types=?, require_name=?, require_email=?, allow_message=?,
-			subfolders=?, active=? WHERE id=?`, append(args, d.ID)...)
+			subfolders=?, active=?, webhook_url=?, webhook_format=? WHERE id=?`, append(args, d.ID)...)
 	}
 	if err != nil {
 		return err
@@ -631,10 +646,19 @@ func (a *App) handleFinishSubmission(w http.ResponseWriter, r *http.Request) err
 }
 
 // submissionReceived runs once per finished drop upload that delivered files.
+// r is nil when the cleanup job finishes an upload whose page was closed.
 func (a *App) submissionReceived(r *http.Request, subID string) {
+	res, err := a.db.Exec(`UPDATE submissions SET notified=1 WHERE id=? AND notified=0`, subID)
+	if err != nil {
+		log.Printf("submission %s: %v", subID, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return
+	}
 	var owner, title, name, email string
 	var files, size int64
-	err := a.db.QueryRow(`SELECT d.user_id, d.title, s.name, s.email, s.file_count, s.total_size
+	err = a.db.QueryRow(`SELECT d.user_id, d.title, s.name, s.email, s.file_count, s.total_size
 		FROM submissions s JOIN drops d ON d.id = s.drop_id WHERE s.id=?`, subID).Scan(&owner, &title, &name, &email, &files, &size)
 	if err != nil {
 		log.Printf("submission %s: %v", subID, err)
@@ -645,6 +669,7 @@ func (a *App) submissionReceived(r *http.Request, subID string) {
 		from = email
 	}
 	a.logEvent(r, Event{Owner: owner, Kind: "drop_upload", Target: title, Detail: map[string]any{"files": files, "size": size, "from": from}})
+	a.notifyDrop(r, subID)
 }
 
 func detectMimeByName(name string) string {

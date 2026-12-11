@@ -321,6 +321,22 @@ func (a *App) cleanup() {
 			}
 		}
 	}
+	// uploads whose sender closed the page before finishing still get announced
+	if rows, err := a.db.Query(`SELECT id FROM submissions WHERE notified=0 AND file_count>0 AND created_at < ?
+		AND NOT EXISTS (SELECT 1 FROM uploads WHERE submission_id=submissions.id AND created_at >= ?)`, now()-3600, now()-3600); err == nil {
+		var ids []string
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+		for _, id := range ids {
+			exec(`UPDATE submissions SET status='complete' WHERE id=?`, id)
+			a.submissionReceived(nil, id)
+		}
+	}
 	// orphaned blobs (e.g. crash between rename and commit) and temp files
 	cutoff := time.Now().Add(-2 * time.Hour)
 	sweep := func(dir, table string) {

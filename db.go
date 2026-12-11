@@ -169,6 +169,11 @@ var migrations = []string{
 		created_at     INTEGER NOT NULL
 	);
 	ALTER TABLE users ADD COLUMN role_id TEXT REFERENCES roles(id) ON DELETE SET NULL;`,
+	// 4: drop webhooks; notified makes sure each upload is announced once
+	`ALTER TABLE drops ADD COLUMN webhook_url TEXT NOT NULL DEFAULT '';
+	ALTER TABLE drops ADD COLUMN webhook_format TEXT NOT NULL DEFAULT 'auto';
+	ALTER TABLE submissions ADD COLUMN notified INTEGER NOT NULL DEFAULT 0;
+	UPDATE submissions SET notified=1;`,
 }
 
 func migrate(db *sql.DB) error {
