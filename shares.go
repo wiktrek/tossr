@@ -246,6 +246,23 @@ func (a *App) handlePublicShareFile(w http.ResponseWriter, r *http.Request) erro
 	return errNotFound
 }
 
+func (a *App) handlePublicShareThumb(w http.ResponseWriter, r *http.Request) error {
+	s, err := a.openShare(r)
+	if err != nil {
+		return err
+	}
+	files, err := a.shareFiles(s)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if f.ID == r.PathValue("file") {
+			return a.serveThumb(w, r, f)
+		}
+	}
+	return errNotFound
+}
+
 func (a *App) handlePublicShareZip(w http.ResponseWriter, r *http.Request) error {
 	s, err := a.openShare(r)
 	if err != nil {

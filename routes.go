@@ -111,6 +111,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/tree", a.authed(a.handleTree))
 	m.HandleFunc("GET /api/search", a.authed(a.handleSearch))
 	m.HandleFunc("GET /api/files/{id}/download", a.authed(a.handleDownload))
+	m.HandleFunc("GET /api/files/{id}/thumb", a.authed(a.handleThumb))
 	m.HandleFunc("PATCH /api/files/{id}", a.authed(a.handleUpdateFile))
 	m.HandleFunc("DELETE /api/files/{id}", a.authed(a.handleDeleteFile))
 
@@ -159,6 +160,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/p/shares/{token}/unlock", a.h(a.handleUnlockShare))
 	m.HandleFunc("GET /api/p/shares/{token}/files/{file}", a.h(a.handlePublicShareFile))
 	m.HandleFunc("GET /api/p/shares/{token}/zip", a.h(a.handlePublicShareZip))
+	m.HandleFunc("GET /api/p/shares/{token}/thumbs/{file}", a.h(a.handlePublicShareThumb))
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		_ = writeJSON(w, 404, map[string]any{"error": "not found"})

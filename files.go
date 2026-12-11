@@ -33,13 +33,16 @@ type File struct {
 	SubmissionID string `json:"submission_id,omitempty"`
 	CreatedAt    int64  `json:"created_at"`
 	Path         string `json:"path,omitempty"`
+	Thumb        bool   `json:"thumb"`
+	ThumbSize    int64  `json:"-"`
 }
 
-const fileCols = `id, user_id, COALESCE(folder_id,''), name, size, mime, COALESCE(drop_id,''), COALESCE(submission_id,''), created_at`
+const fileCols = `id, user_id, COALESCE(folder_id,''), name, size, mime, COALESCE(drop_id,''), COALESCE(submission_id,''), created_at, thumb`
 
 func scanFile(s interface{ Scan(...any) error }) (*File, error) {
 	f := &File{}
-	err := s.Scan(&f.ID, &f.UserID, &f.FolderID, &f.Name, &f.Size, &f.Mime, &f.DropID, &f.SubmissionID, &f.CreatedAt)
+	err := s.Scan(&f.ID, &f.UserID, &f.FolderID, &f.Name, &f.Size, &f.Mime, &f.DropID, &f.SubmissionID, &f.CreatedAt, &f.ThumbSize)
+	f.Thumb = f.ThumbSize > 0
 	return f, err
 }
 
@@ -172,6 +175,7 @@ func (a *App) removeBlobs(ids []string) {
 		if err := os.Remove(a.filePath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Printf("remove %s: %v", id, err)
 		}
+		_ = os.Remove(a.thumbPath(id))
 	}
 }
 

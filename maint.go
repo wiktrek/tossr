@@ -170,7 +170,7 @@ func (a *App) keyReminder() {
 }
 
 // extraBlobs lists files derived from a file's content that are stored alongside it.
-func (a *App) extraBlobs(id string) []string { return nil }
+func (a *App) extraBlobs(id string) []string { return []string{a.thumbPath(id)} }
 
 type verifyProblem struct {
 	id, name, owner, problem string

@@ -85,7 +85,7 @@ func (a *App) openStorage(root string) (*storage, error) {
 			return nil, err
 		}
 	}
-	for _, d := range []string{s.filesDir(), s.tmpDir()} {
+	for _, d := range []string{s.filesDir(), s.tmpDir(), s.thumbsDir()} {
 		if err := os.MkdirAll(d, 0o750); err != nil {
 			return nil, err
 		}

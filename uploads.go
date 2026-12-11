@@ -217,6 +217,7 @@ func (a *App) handleChunk(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	a.queueThumb(f.ID)
 	return writeJSON(w, 200, map[string]any{"received": up.Received, "done": true, "file": f})
 }
 

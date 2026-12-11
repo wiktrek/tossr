@@ -41,15 +41,16 @@ type Config struct {
 }
 
 type App struct {
-	cfg       Config
-	db        *sql.DB
-	stor      *storage
-	secret    []byte
-	masterKey []byte
-	loginRL   *rateLimiter
-	publicRL  *rateLimiter
-	webAssets map[string]asset
-	store     settingsStore
+	cfg        Config
+	db         *sql.DB
+	stor       *storage
+	thumbQueue chan string
+	secret     []byte
+	masterKey  []byte
+	loginRL    *rateLimiter
+	publicRL   *rateLimiter
+	webAssets  map[string]asset
+	store      settingsStore
 }
 
 func loadConfig() Config {
@@ -154,6 +155,8 @@ func main() {
 	defer stop()
 	go a.janitor(ctx)
 	go a.stor.monitor(ctx)
+	a.thumbQueue = make(chan string, 1000)
+	go a.thumbWorker()
 	go func() {
 		where := cfg.DataDir
 		if cfg.StorageDir != cfg.DataDir {

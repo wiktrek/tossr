@@ -48,6 +48,8 @@ const ICONS = {
   user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/>',
   qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   hdd: '<path d="M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01"/>',
 };
 
@@ -807,9 +809,9 @@ async function filesPage(folderId) {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(async () => {
       const q = searchInp.value.trim();
-      if (!q) return replace(listWrap, renderListing(data.folders, data.files, reload));
+      if (!q) { shown = [data.folders, data.files, false]; return replace(listWrap, renderListing(...shown, reload)); }
       const r = await api('GET', `/api/search?q=${encodeURIComponent(q)}`).catch(fail);
-      if (r) replace(listWrap, renderListing(r.folders, r.files, reload, true));
+      if (r) { shown = [r.folders, r.files, true]; replace(listWrap, renderListing(...shown, reload)); }
     }, 220);
   });
 
@@ -827,8 +829,53 @@ async function filesPage(folderId) {
     }, icon('folderUp')),
     can('upload') ? uploadBtn : null);
 
-  const listWrap = h('div', renderListing(data.folders, data.files, reload));
+  let shown = [data.folders, data.files, false];
+  const listWrap = h('div', renderListing(...shown, reload));
+  const viewToggle = h('div.segmented.view-toggle', [['list', 'list', 'List'], ['grid', 'grid', 'Grid']].map(([v, ic, label]) => h('label', { title: label },
+    h('input', { type: 'radio', name: 'view', value: v, checked: viewMode.get() === v }), h('span', icon(ic), h('span.sr', label)))));
+  viewToggle.addEventListener('change', (e) => { viewMode.set(e.target.value); replace(listWrap, renderListing(shown[0], shown[1], reload, shown[2])); });
+  head.insertBefore(viewToggle, head.children[2]);
   setMain(head, listWrap);
+}
+
+// list or grid, remembered per browser
+const viewMode = {
+  get() { try { return localStorage.getItem('tossr-view') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; } },
+  set(v) { try { localStorage.setItem('tossr-view', v); } catch { /* private mode */ } },
+};
+
+// small square preview: the thumbnail when there is one, else the type icon
+function fileThumb(f, url) {
+  if (!f.thumb) return fileIcon(f.name, f.mime);
+  const img = h('img.thumb', { src: url || `/api/files/${f.id}/thumb`, alt: '', loading: 'lazy', decoding: 'async' });
+  img.addEventListener('error', () => img.replaceWith(fileIcon(f.name, f.mime)));
+  return img;
+}
+
+function folderMenu(f, reload) {
+  return [
+    can('share') ? { icon: 'share', label: 'Share link', action: () => shareDialog({ folder: f }) } : null,
+    { icon: 'download', label: 'Download as zip', action: () => { location.href = `/api/folders/${f.id}/zip`; } },
+    '-',
+    can('organize') ? { icon: 'edit', label: 'Rename', action: () => renameItem('folders', f, reload) } : null,
+    can('organize') ? { icon: 'move', label: 'Move', action: () => moveItem('folders', f, reload) } : null,
+    '-',
+    can('delete') ? { icon: 'trash', label: 'Delete', danger: true, action: () => deleteItem('folders', f, reload) } : null,
+  ];
+}
+
+function fileMenu(f, reload, isSearch) {
+  return [
+    { icon: 'eye', label: 'Open', action: () => previewDialog(f, `/api/files/${f.id}/download`) },
+    { icon: 'download', label: 'Download', action: () => { location.href = `/api/files/${f.id}/download`; } },
+    can('share') ? { icon: 'share', label: 'Share link', action: () => shareDialog({ file: f }) } : null,
+    '-',
+    isSearch && f.folder_id ? { icon: 'folder', label: 'Show in folder', action: () => navigate(`/folder/${f.folder_id}`) } : null,
+    can('organize') ? { icon: 'edit', label: 'Rename', action: () => renameItem('files', f, reload) } : null,
+    can('organize') ? { icon: 'move', label: 'Move', action: () => moveItem('files', f, reload) } : null,
+    '-',
+    can('delete') ? { icon: 'trash', label: 'Delete', danger: true, action: () => deleteItem('files', f, reload) } : null,
+  ];
 }
 
 function renderListing(folders, files, reload, isSearch = false) {
@@ -837,6 +884,20 @@ function renderListing(folders, files, reload, isSearch = false) {
       h('h2', isSearch ? 'No matches' : 'Empty folder'),
       h('p', isSearch ? 'Search looks at file and folder names.' : can('upload') ? 'Drop files or folders onto this page to upload them.' : null)));
   }
+  const open = (f) => previewDialog(f, `/api/files/${f.id}/download`);
+  const stop = (e) => e.stopPropagation();
+
+  if (viewMode.get() === 'grid') {
+    const tile = (cls, onclick, preview, name, meta, items) => h(`div.tile${cls}`, { onclick, tabindex: 0, onkeydown: (e) => { if (e.key === 'Enter') onclick(); } },
+      h('div.tile-preview', preview),
+      h('div.tile-foot',
+        h('div.grow', h('div.ellipsis', { title: name }, name), h('div.small.faint', meta)),
+        h('div', { onclick: stop }, menuButton(items))));
+    return h('div.grid',
+      folders.map((f) => tile('.folder', () => navigate(`/folder/${f.id}`), h('span.ficon.folder', icon('folder')), f.name, fmtDate(f.created_at, false), () => folderMenu(f, reload))),
+      files.map((f) => tile(f.thumb ? '.has-thumb' : '', () => open(f), fileThumb(f), f.name, fmtSize(f.size), () => fileMenu(f, reload, isSearch))));
+  }
+
   const rows = [];
   for (const f of folders) {
     rows.push(h('tr.clickable', { onclick: () => navigate(`/folder/${f.id}`) },
@@ -844,37 +905,19 @@ function renderListing(folders, files, reload, isSearch = false) {
       h('td.num.hide-sm', '—'),
       h('td.num.hide-sm', fmtDate(f.created_at, false)),
       h('td.actions', h('div.row', { style: { justifyContent: 'flex-end', gap: '2px' } },
-        can('share') ? h('button.btn.ghost.icon.sm', { title: 'Share', onclick: (e) => { e.stopPropagation(); shareDialog({ folder: f }); } }, icon('share')) : null,
-        menuButton(() => [
-          can('share') ? { icon: 'share', label: 'Share link', action: () => shareDialog({ folder: f }) } : null,
-          { icon: 'download', label: 'Download as zip', action: () => { location.href = `/api/folders/${f.id}/zip`; } },
-          '-',
-          can('organize') ? { icon: 'edit', label: 'Rename', action: () => renameItem('folders', f, reload) } : null,
-          can('organize') ? { icon: 'move', label: 'Move', action: () => moveItem('folders', f, reload) } : null,
-          '-',
-          can('delete') ? { icon: 'trash', label: 'Delete', danger: true, action: () => deleteItem('folders', f, reload) } : null,
-        ])))));
+        can('share') ? h('button.btn.ghost.icon.sm', { title: 'Share', onclick: (e) => { stop(e); shareDialog({ folder: f }); } }, icon('share')) : null,
+        menuButton(() => folderMenu(f, reload))))));
   }
   for (const f of files) {
-    rows.push(h('tr.clickable', { onclick: () => previewDialog(f, `/api/files/${f.id}/download`) },
-      h('td', h('div.fname', fileIcon(f.name, f.mime), h('span.label', { title: f.name }, f.name),
+    rows.push(h('tr.clickable', { onclick: () => open(f) },
+      h('td', h('div.fname', fileThumb(f), h('span.label', { title: f.name }, f.name),
         f.drop_id ? h('span.badge.tag', { title: 'Received through a drop' }, 'drop') : null)),
       h('td.num.hide-sm', fmtSize(f.size)),
       h('td.num.hide-sm', fmtDate(f.created_at, false)),
       h('td.actions', h('div.row', { style: { justifyContent: 'flex-end', gap: '2px' } },
-        h('a.btn.ghost.icon.sm', { title: 'Download', href: `/api/files/${f.id}/download`, onclick: (e) => e.stopPropagation() }, icon('download')),
-        can('share') ? h('button.btn.ghost.icon.sm', { title: 'Share', onclick: (e) => { e.stopPropagation(); shareDialog({ file: f }); } }, icon('share')) : null,
-        menuButton(() => [
-          { icon: 'eye', label: 'Open', action: () => previewDialog(f, `/api/files/${f.id}/download`) },
-          { icon: 'download', label: 'Download', action: () => { location.href = `/api/files/${f.id}/download`; } },
-          can('share') ? { icon: 'share', label: 'Share link', action: () => shareDialog({ file: f }) } : null,
-          '-',
-          isSearch && f.folder_id ? { icon: 'folder', label: 'Show in folder', action: () => navigate(`/folder/${f.folder_id}`) } : null,
-          can('organize') ? { icon: 'edit', label: 'Rename', action: () => renameItem('files', f, reload) } : null,
-          can('organize') ? { icon: 'move', label: 'Move', action: () => moveItem('files', f, reload) } : null,
-          '-',
-          can('delete') ? { icon: 'trash', label: 'Delete', danger: true, action: () => deleteItem('files', f, reload) } : null,
-        ])))));
+        h('a.btn.ghost.icon.sm', { title: 'Download', href: `/api/files/${f.id}/download`, onclick: stop }, icon('download')),
+        can('share') ? h('button.btn.ghost.icon.sm', { title: 'Share', onclick: (e) => { stop(e); shareDialog({ file: f }); } }, icon('share')) : null,
+        menuButton(() => fileMenu(f, reload, isSearch))))));
   }
   return h('div.card', h('table.table',
     h('thead', h('tr', h('th', 'Name'), h('th.num.hide-sm', 'Size'), h('th.num.hide-sm', 'Added'), h('th'))),
@@ -1329,7 +1372,7 @@ async function dropDetailPage(id) {
     s.files.length ? h('div.flist', s.files.map((f) => h('a', {
       href: `/api/files/${f.id}/download`,
       onclick: (e) => { e.preventDefault(); previewDialog(f, `/api/files/${f.id}/download`); },
-    }, fileIcon(f.name, f.mime), h('span.grow.ellipsis', f.name), h('span.small.faint', fmtSize(f.size))))) : null))
+    }, fileThumb(f), h('span.grow.ellipsis', f.name), h('span.small.faint', fmtSize(f.size))))) : null))
     : [h('div.card', h('div.empty', h('h2', 'Nothing received yet'), h('p', 'Uploads sent through this link will appear here.')))];
 
   setMain(head, h('div.stack', { style: { gap: '14px' } }, top, subs));
@@ -2081,7 +2124,7 @@ async function publicSharePage(token, key = '') {
   const fileUrl = (f) => `/api/p/shares/${t}/files/${f.id}${q}`;
   const rows = info.files.map((f) => {
     const canPreview = previewKind(f);
-    return h('div.pfile', fileIcon(f.name, f.mime),
+    return h('div.pfile', fileThumb(f, `/api/p/shares/${t}/thumbs/${f.id}${q}`),
       h('div.grow', { style: { minWidth: 0 } }, h('div.label.ellipsis', { title: f.path || f.name }, f.path || f.name), h('div.small.faint', fmtSize(f.size))),
       canPreview ? h('button.btn.ghost.icon.sm', { title: 'Preview', onclick: () => previewDialog(f, fileUrl(f)) }, icon('eye')) : null,
       h('a.btn.sm', { href: fileUrl(f) }, icon('download'), h('span.hide-sm', 'Download')));

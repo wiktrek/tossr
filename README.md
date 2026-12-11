@@ -2,7 +2,7 @@
 
 Self-hosted file storage with **drops**: public upload links that let anyone send you files, within limits you set.
 
-- **Files**: folders, drag & drop (including folders), previews, search, zip download.
+- **Files**: folders, drag & drop (including folders), list or grid view with image thumbnails, previews, search, zip download.
 - **Drops**: share `https://files.example.com/d/name` and receive files without the sender needing an account. Limits: file size, files per upload, total size, number of uploads, file types, closing date, password, required name/email.
 - **Drop notifications**: a webhook per drop fires when someone finishes sending files. ntfy, Discord, Slack and Gotify URLs get a readable message; any other URL gets JSON (`event`, `drop`, `submission`, `files`, `link`). Retried for a few minutes; failures show up in the activity log.
 - **Share links**: files or folders, with optional password, expiry and download limit.

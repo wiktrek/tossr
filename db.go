@@ -179,6 +179,8 @@ var migrations = []string{
 	ALTER TABLE users ADD COLUMN totp_pending TEXT NOT NULL DEFAULT '';
 	ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE users ADD COLUMN recovery_codes TEXT NOT NULL DEFAULT '';`,
+	// 6: thumbnails (0 = not tried, -1 = none, otherwise the thumbnail's size)
+	`ALTER TABLE files ADD COLUMN thumb INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func migrate(db *sql.DB) error {

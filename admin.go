@@ -358,6 +358,8 @@ func (a *App) cleanup() {
 	// an unmounted share looks empty, a half-mounted one may look partial
 	if a.stor.available.Load() {
 		sweep(a.stor.filesDir(), "files")
+		sweep(a.stor.thumbsDir(), "files")
 		sweep(a.stor.tmpDir(), "uploads")
+		a.backfillThumbs()
 	}
 }
