@@ -173,7 +173,7 @@ async function api(method, path, body, headers = {}) {
   try {
     res = await fetch(path, opts);
   } catch {
-    throw new ApiError('Network error — is the server reachable?', 0);
+    throw new ApiError('Can’t reach the server', 0);
   }
   let data = null;
   try { data = await res.json(); } catch { /* empty */ }
@@ -194,7 +194,7 @@ async function api(method, path, body, headers = {}) {
 // ---------------------------------------------------------------- toasts, menus, dialogs
 
 function toast(msg, kind = '') {
-  const t = h(`div.toast${kind ? '.' + kind : ''}`, kind === 'error' ? icon('x') : icon('check'), msg);
+  const t = h(`div.toast${kind ? '.' + kind : ''}`, { role: kind === 'error' ? 'alert' : 'status' }, msg);
   $('#toasts').append(t);
   setTimeout(() => t.remove(), kind === 'error' ? 5000 : 2600);
 }
@@ -586,7 +586,6 @@ const isCurrent = (seq) => seq === routeSeq;
 // permission check for the logged-in user (admins can do everything)
 const can = (p) => !!state.user && (state.user.is_admin || !!(state.user.perms && state.user.perms[p]));
 const displayName = (u) => (u.display_name || u.username);
-const initial = (u) => displayName(u).trim()[0] || '?';
 
 // ---------------------------------------------------------------- shell
 
@@ -609,8 +608,7 @@ function ensureShell() {
       h('div.spacer'),
       usage,
       h('div.userbox',
-        h('span.avatar', initial(u)),
-        h('div.grow.who', h('div.ellipsis', { style: { fontWeight: 600 } }, displayName(u)), h('div.small.faint', u.is_admin ? 'Admin' : 'Member')),
+        h('div.grow.who', h('div.ellipsis', displayName(u)), h('div.small.faint', u.is_admin ? 'Admin' : 'Member')),
         themeButton(),
         h('button.btn.ghost.icon.sm', { title: 'Log out', onclick: logout }, icon('logout')))),
     main);
@@ -654,7 +652,7 @@ function renderUsage() {
   const { used, quota } = state.user;
   const pct = quota ? Math.min(100, (used / quota) * 100) : 0;
   replace(shell.usage, 
-    h('div.row', icon('hdd'), h('span', 'Storage')),
+    h('div.k', 'Storage'),
     quota ? h(`div.meter${pct > 95 ? '.danger' : pct > 80 ? '.warn' : ''}`, h('div', { style: { width: pct + '%' } })) : null,
     h('div', quota ? `${fmtSize(used)} of ${fmtSize(quota)}` : `${fmtSize(used)} used`));
 }
@@ -680,13 +678,13 @@ async function logout() {
 
 function authPage(mode) {
   document.title = 'tossr';
-  const titles = { login: 'Log in to your storage', signup: 'Create an account', setup: 'Welcome! Create the admin account' };
+  const titles = { login: 'Log in', signup: 'Create an account', setup: 'First run: create the admin account.' };
   const user = h('input.input', { name: 'username', autocomplete: 'username', required: true });
   const dname = h('input.input', { name: 'display_name', autocomplete: 'name', placeholder: 'Optional' });
   const email = h('input.input', { type: 'email', name: 'email', autocomplete: 'email', placeholder: 'Optional' });
   const pass = h('input.input', { type: 'password', name: 'password', autocomplete: mode === 'login' ? 'current-password' : 'new-password', required: true });
   const err = h('div.error-box.hidden');
-  const btn = h('button.btn.primary.block.lg', { type: 'submit' }, mode === 'login' ? 'Log in' : 'Create account');
+  const btn = h('button.btn.primary.block', { type: 'submit' }, mode === 'login' ? 'Log in' : 'Create account');
   const form = h('form.stack',
     field(mode === 'login' ? 'Username or email' : 'Username', user),
     mode !== 'login' ? field('Display name', dname) : null,
@@ -707,10 +705,10 @@ function authPage(mode) {
   });
   replace(app, h('div.auth', h('div.card',
     h('div.brand', h('img', { src: '/favicon.svg', alt: '' }), 'tossr'),
-    h('p.muted', { style: { textAlign: 'center', marginBottom: '22px' } }, titles[mode]),
+    h('p.lead', titles[mode]),
     form,
-    mode === 'login' && state.signup ? h('p.small.muted', { style: { textAlign: 'center', marginTop: '16px' } }, 'No account? ', h('a', { href: '/signup', 'data-link': true }, 'Sign up')) : null,
-    mode === 'signup' ? h('p.small.muted', { style: { textAlign: 'center', marginTop: '16px' } }, 'Have an account? ', h('a', { href: '/login', 'data-link': true }, 'Log in')) : null)));
+    mode === 'login' && state.signup ? h('p.small.muted', { style: { marginTop: '16px' } }, 'No account? ', h('a', { href: '/signup', 'data-link': true }, 'Sign up')) : null,
+    mode === 'signup' ? h('p.small.muted', { style: { marginTop: '16px' } }, 'Have an account? ', h('a', { href: '/login', 'data-link': true }, 'Log in')) : null)));
   user.focus();
 }
 
@@ -796,9 +794,8 @@ async function filesPage(folderId) {
 function renderListing(folders, files, reload, isSearch = false) {
   if (!folders.length && !files.length) {
     return h('div.card', h('div.empty',
-      h('div.big', icon(isSearch ? 'search' : 'upload')),
-      h('h2', isSearch ? 'Nothing found' : 'This folder is empty'),
-      h('p', isSearch ? 'Try a different search.' : can('upload') ? 'Drag files or folders anywhere on this page, or use the Upload button.' : 'Nothing here yet.')));
+      h('h2', isSearch ? 'No matches' : 'Empty folder'),
+      h('p', isSearch ? 'Search looks at file and folder names.' : can('upload') ? 'Drop files or folders onto this page to upload them.' : null)));
   }
   const rows = [];
   for (const f of folders) {
@@ -821,7 +818,7 @@ function renderListing(folders, files, reload, isSearch = false) {
   for (const f of files) {
     rows.push(h('tr.clickable', { onclick: () => previewDialog(f, `/api/files/${f.id}/download`) },
       h('td', h('div.fname', fileIcon(f.name, f.mime), h('span.label', { title: f.name }, f.name),
-        f.drop_id ? h('span.badge.accent', { title: 'Received through a drop' }, icon('inbox'), 'drop') : null)),
+        f.drop_id ? h('span.badge.tag', { title: 'Received through a drop' }, 'drop') : null)),
       h('td.num.hide-sm', fmtSize(f.size)),
       h('td.num.hide-sm', fmtDate(f.created_at, false)),
       h('td.actions', h('div.row', { style: { justifyContent: 'flex-end', gap: '2px' } },
@@ -910,7 +907,7 @@ function previewDialog(f, url) {
     content = h('pre', 'Loading…');
     fetch(inline, { headers: { Range: 'bytes=0-262143' } }).then((r) => r.text()).then((t) => { content.textContent = t + (f.size > 262144 ? '\n\n… (truncated, download to see the whole file)' : ''); }).catch(() => { content.textContent = 'Could not load preview.'; });
   } else {
-    content = h('div.empty', h('div.big', fileIcon(f.name, f.mime).firstChild), h('h2', 'No preview available'), h('p', `${fmtSize(f.size)} · ${f.mime}`));
+    content = h('div.empty', h('h2', 'No preview for this file type'), h('p', f.mime));
   }
   modal({
     title: f.name, cls: kind ? 'preview' : '',
@@ -978,7 +975,7 @@ async function sharesPage() {
   if (!isCurrent(seq)) return;
   const head = h('div.page-head', h('h1', 'Shared links'));
   if (!list.length) {
-    return setMain(head, h('div.card', h('div.empty', h('div.big', icon('share')), h('h2', 'No shared links'))));
+    return setMain(head, h('div.card', h('div.empty', h('h2', 'No shared links'), h('p', 'Links you create from the Files page show up here.'))));
   }
   const rows = list.map((s) => h('tr',
     h('td', h('div.fname', s.file_id ? fileIcon(s.target_name) : h('span.ficon.folder', icon('folder')),
@@ -1028,8 +1025,8 @@ async function dropsPage() {
   const head = h('div.page-head', h('h1.grow', 'Drops'), list.length ? newBtn : null);
   if (!list.length) {
     return setMain(head, h('div.card', h('div.empty',
-      h('div.big', icon('inbox')), h('h2', 'Let anyone send you files'),
-      h('p', { style: { margin: '0 auto 18px' } }, 'Create a link, share it, receive files.'),
+      h('h2', 'No drops yet'),
+      h('p', 'A drop is a public upload link. People can send you files through it without an account, within limits you set.'),
       newBtn)));
   }
   const rows = list.map((d) => h('tr.clickable', { onclick: () => navigate(`/drops/${d.id}`) },
@@ -1129,7 +1126,7 @@ async function dropDetailPage(id) {
   };
   const head = h('div.page-head',
     h('div.grow', { style: { minWidth: 0 } },
-      h('a.small', { href: '/drops', 'data-link': true }, '← Drops'),
+      h('a.back', { href: '/drops', 'data-link': true }, '← Drops'),
       h('div.row', { style: { marginTop: '4px' } }, h('h1.ellipsis', d.title), dropStatus(d))),
     editable ? h('button.btn', { onclick: toggle }, icon(d.active ? 'pause' : 'play'), d.active ? 'Pause' : 'Resume') : null,
     editable ? h('button.btn', { onclick: () => dropEditor(d) }, icon('edit'), 'Edit') : null,
@@ -1152,9 +1149,8 @@ async function dropDetailPage(id) {
 
   const subs = submissions.length ? submissions.map((s) => h('div.card.sub',
     h('div.row',
-      h('span.avatar', (s.name || s.email || '?')[0]),
       h('div.grow', { style: { minWidth: 0 } },
-        h('div.ellipsis', { style: { fontWeight: 600 } }, s.name || s.email || 'Anonymous',
+        h('div.ellipsis', { style: { fontWeight: 500 } }, s.name || s.email || 'Anonymous',
           s.name && s.email ? h('span.muted', { style: { fontWeight: 400 } }, ` · ${s.email}`) : null),
         h('div.small.faint', `${timeAgo(s.created_at)} · ${s.file_count} file${s.file_count !== 1 ? 's' : ''} · ${fmtSize(s.total_size)}`,
           s.status === 'pending' ? ' · incomplete' : '')),
@@ -1176,7 +1172,7 @@ async function dropDetailPage(id) {
       href: `/api/files/${f.id}/download`,
       onclick: (e) => { e.preventDefault(); previewDialog(f, `/api/files/${f.id}/download`); },
     }, fileIcon(f.name, f.mime), h('span.grow.ellipsis', f.name), h('span.small.faint', fmtSize(f.size))))) : null))
-    : [h('div.card', h('div.empty', h('div.big', icon('inbox')), h('h2', 'Nothing received yet')))];
+    : [h('div.card', h('div.empty', h('h2', 'Nothing received yet'), h('p', 'Uploads sent through this link will appear here.')))];
 
   setMain(head, h('div.stack', { style: { gap: '14px' } }, top, subs));
 }
@@ -1204,16 +1200,22 @@ const PERM_INFO = [
   ['share', 'share', 'Create share links'],
 ];
 
-function permBadges(u) {
-  return PERM_INFO.map(([k, ic, label]) => {
-    const on = u.is_admin || u.perms[k];
-    return h(`span.badge${on ? '' : '.off'}`, { title: `${label}: ${on ? 'allowed' : 'not allowed'}` }, icon(ic), label.split(' ').pop());
-  });
+function permText(u) {
+  if (u.is_admin) return 'Everything';
+  const on = PERM_INFO.filter(([k]) => u.perms[k]).map(([, , label]) => label.toLowerCase());
+  if (!on.length) return 'Read only';
+  const s = on.join(', ');
+  return s[0].toUpperCase() + s.slice(1);
+}
+
+// settings-page section: label column on the left, content on the right
+function section(title, desc, ...content) {
+  return h('section.section', h('header', h('h2', title), desc ? h('p', desc) : null), h('div.stack', content));
 }
 
 async function settingsPage() {
   const seq = routeSeq;
-  document.title = 'Settings · wrzuta';
+  document.title = 'Settings · tossr';
   const sessions = await api('GET', '/api/me/sessions').catch(() => []);
   if (!isCurrent(seq)) return;
   const u = state.user;
@@ -1239,38 +1241,37 @@ async function settingsPage() {
     h('div', h('button.btn.primary', { type: 'submit' }, 'Change password')));
   pwForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { await api('POST', '/api/me/password', { current: cur.value, new: nw.value }); toast('Password changed — other devices were signed out'); route(); } catch (ex) { fail(ex); }
+    try { await api('POST', '/api/me/password', { current: cur.value, new: nw.value }); toast('Password changed. Other devices were signed out.'); route(); } catch (ex) { fail(ex); }
   });
 
-  const sessList = h('div', sessions.map((s) => sessionRow(s, async (x) => {
+  const sessList = h('div', { style: { marginTop: '-10px' } }, sessions.map((s) => sessionRow(s, async (x) => {
     try { await api('DELETE', `/api/me/sessions/${x.id}`); toast('Signed out'); route(); } catch (ex) { fail(ex); }
   })));
 
   setMain(
     h('div.page-head', h('h1', 'Settings')),
-    h('div.stack', { style: { maxWidth: '680px', gap: '16px' } },
-      h('div.card.pad.stack',
-        h('div.row', h('span.avatar.lg', initial(u)), h('div.grow',
-          h('h2', displayName(u)),
-          h('div.small.muted', `@${u.username} · ${u.is_admin ? 'Administrator' : 'Member'}`)),
-        h('div.small.muted', u.quota ? `${fmtSize(u.used)} of ${fmtSize(u.quota)}` : `${fmtSize(u.used)} used`)),
-        h('div.row.wrap', { style: { gap: '5px' } }, permBadges(u))),
-      h('div.card.pad.stack', h('h2', 'Profile'), profile),
-      h('div.card.pad.stack', h('h2', 'Appearance'), themePicker()),
-      h('div.card.pad.stack', h('h2', 'Password'), pwForm),
-      h('div.card.pad', h('h2', { style: { marginBottom: '4px' } }, 'Signed-in devices'), sessList),
-      h('p.small.faint', `wrzuta ${state.version}`)));
+    h('div',
+      section('Account', null, h('dl.kv',
+        h('dt', 'Username'), h('dd', u.username),
+        h('dt', 'Role'), h('dd', u.is_admin ? 'Administrator' : 'Member'),
+        h('dt', 'Can'), h('dd', permText(u)),
+        h('dt', 'Storage'), h('dd', u.quota ? `${fmtSize(u.used)} of ${fmtSize(u.quota)}` : `${fmtSize(u.used)}, no quota`))),
+      section('Profile', 'Shown to people who use your drops.', profile),
+      section('Password', 'Changing it signs out your other devices.', pwForm),
+      section('Appearance', null, themePicker()),
+      section('Devices', 'Where you are signed in.', sessList),
+      h('p.version', `tossr ${state.version}`)));
 }
 
 function forcedPasswordPage() {
-  document.title = 'Set a new password · wrzuta';
+  document.title = 'Set a new password · tossr';
   shell = null;
   const cur = h('input.input', { type: 'password', autocomplete: 'current-password', required: true });
   const nw = h('input.input', { type: 'password', autocomplete: 'new-password', required: true });
   const nw2 = h('input.input', { type: 'password', autocomplete: 'new-password', required: true });
   const err = h('div.error-box.hidden');
   const form = h('form.stack', field('Current (temporary) password', cur), field('New password', nw), field('Repeat new password', nw2), err,
-    h('button.btn.primary.block.lg', { type: 'submit' }, 'Save and continue'));
+    h('button.btn.primary.block', { type: 'submit' }, 'Save and continue'));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.classList.add('hidden');
@@ -1282,10 +1283,10 @@ function forcedPasswordPage() {
     } catch (ex) { err.textContent = ex.message; err.classList.remove('hidden'); }
   });
   replace(app, h('div.auth', h('div.card',
-    h('div.brand', h('img', { src: '/favicon.svg', alt: '' }), 'wrzuta'),
-    h('p.muted', { style: { textAlign: 'center', marginBottom: '22px' } }, 'Choose a new password'),
+    h('div.brand', h('img', { src: '/favicon.svg', alt: '' }), 'tossr'),
+    h('p.lead', 'Your password was reset. Choose a new one to continue.'),
     form,
-    h('p.small', { style: { textAlign: 'center', marginTop: '16px' } }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, 'Log out')))));
+    h('p.small', { style: { marginTop: '16px' } }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, 'Log out')))));
   cur.focus();
 }
 
@@ -1304,7 +1305,7 @@ function credentialsDialog(title, username, password) {
 async function adminPage(tab = 'users') {
   const seq = routeSeq;
   if (!state.user.is_admin) return navigate('/', true);
-  document.title = 'Administration · wrzuta';
+  document.title = 'Administration · tossr';
   const data = await api('GET', '/api/admin/users');
   if (!isCurrent(seq)) return;
   const tabs = h('div.tabs',
@@ -1319,12 +1320,17 @@ async function adminPage(tab = 'users') {
 function usersView(data) {
   const me = state.user.id;
   const active = data.users.filter((u) => !u.disabled).length;
-  const disk = data.disk;
-  const stat = (k, v, sub) => h('div.card.stat', h('div.k', k), h('div.v', v), sub ? h('div.small.faint', sub) : null);
-  const stats = h('div.stats',
-    stat('Users', `${active}${active !== data.users.length ? ' / ' + data.users.length : ''}`),
+  const st = data.storage || {};
+  const stat = (k, v) => h('div.stat', h('div.k', k), h('div.v', v));
+  const where = [st.path, st.network ? st.fs.toUpperCase() + ' share' : null].filter(Boolean).join(' · ');
+  const stats = h('div.card.stats',
+    stat('Active users', [`${active}`, active !== data.users.length ? h('small', ` of ${data.users.length}`) : null]),
     stat('Stored', fmtSize(data.total_used)),
-    disk ? stat('Disk free', fmtSize(disk.free)) : null);
+    st.total ? stat('Free on storage', [fmtSize(st.free), h('small', ` of ${fmtSize(st.total)}`)]) : null,
+    h('div.stat.grow', { style: { minWidth: '200px' } }, h('div.k', 'Files stored in'), h('div.mono.ellipsis', { title: where, style: { marginTop: '3px' } }, where)));
+  const down = st.available === false
+    ? h('div.notice', h('b', 'File storage is unavailable. '), `Uploads and downloads are paused until ${st.path} is reachable again. If it is a network share, check that it is mounted.`)
+    : null;
 
   const filter = h('input.input', { type: 'search', placeholder: 'Filter users' });
   const tbody = h('tbody');
@@ -1332,11 +1338,11 @@ function usersView(data) {
     const q = filter.value.trim().toLowerCase();
     const list = data.users.filter((u) => !q || [u.username, u.display_name, u.email].some((x) => x.toLowerCase().includes(q)));
     replace(tbody, list.map((u) => userRow(u, me)));
-    if (!list.length) tbody.append(h('tr', h('td', { colspan: 5 }, h('div.empty', { style: { padding: '30px' } }, 'No users match.'))));
+    if (!list.length) tbody.append(h('tr', h('td', { colspan: 5 }, h('div.empty', { style: { padding: '24px' } }, 'No users match.'))));
   };
   filter.addEventListener('input', render);
   render();
-  return h('div.stack', { style: { gap: '16px' } }, stats,
+  return h('div.stack', { style: { gap: '16px' } }, down, stats,
     h('div.row', h('div.search', { style: { width: '280px' } }, icon('search'), filter)),
     h('div.card', h('table.table',
       h('thead', h('tr', h('th', 'User'), h('th.hide-sm', 'Permissions'), h('th.hide-sm', 'Storage'), h('th.hide-sm', 'Last login'), h('th'))),
@@ -1346,17 +1352,16 @@ function usersView(data) {
 function userRow(u, me) {
   const pct = u.quota ? Math.min(100, (u.used / u.quota) * 100) : 0;
   const status = [
-    u.is_admin ? h('span.badge.accent', icon('shield'), 'Admin') : null,
-    u.disabled ? h('span.badge.danger', icon('ban'), 'Disabled') : null,
-    u.must_change_password ? h('span.badge.warn', icon('key'), 'Must change password') : null,
+    u.is_admin ? h('span.badge.tag', 'admin') : null,
+    u.disabled ? h('span.badge.danger', 'Disabled') : null,
+    u.must_change_password ? h('span.badge.warn', 'Must change password') : null,
   ];
   return h(`tr${u.disabled ? '.dim' : ''}`,
     h('td', h('div.fname',
-      h('span.avatar', initial(u)),
       h('div', { style: { minWidth: 0 } },
         h('div.row.wrap', { style: { gap: '6px' } }, h('span.label', displayName(u)), u.id === me ? h('span.faint.small', '(you)') : null, status),
         h('div.small.faint.ellipsis', `@${u.username}${u.email ? ' · ' + u.email : ''}`)))),
-    h('td.hide-sm', u.is_admin ? h('span.small.muted', 'Everything') : h('div.row.wrap', { style: { gap: '4px' } }, permBadges(u))),
+    h('td.hide-sm.small.muted', permText(u)),
     h('td.hide-sm', { style: { minWidth: '150px' } },
       h('div.small', fmtSize(u.used), h('span.faint', u.quota ? ` / ${fmtSize(u.quota)}` : ' · unlimited')),
       u.quota ? h(`div.meter${pct > 95 ? '.danger' : pct > 80 ? '.warn' : ''}`, { style: { margin: '4px 0 0' } }, h('div', { style: { width: pct + '%' } })) : null),
@@ -1420,7 +1425,7 @@ async function sessionsDialog(u) {
   const list = await api('GET', `/api/admin/users/${u.id}/sessions`).catch((e) => { fail(e); return null; });
   if (!list) return;
   modal({
-    title: `${displayName(u)} — devices`,
+    title: `Devices: ${displayName(u)}`,
     body: list.length ? h('div', list.map((s) => sessionRow(s))) : h('p.muted', 'Not signed in anywhere.'),
     actions: [{ label: 'Close' }, list.filter((s) => !s.current).length ? {
       label: 'Sign out everywhere', danger: true,
@@ -1508,23 +1513,20 @@ function serverSettingsView(st) {
   const par = h('input.input', { type: 'number', min: '1', max: '10', value: st.parallel_uploads });
   const days = h('input.input', { type: 'number', min: '1', max: '365', value: st.session_days });
   const perms = PERM_INFO.map(([k, , label]) => { const c = checkbox(label, st.default_perms[k], k); c.dataset.perm = k; return c; });
-  const form = h('form.stack', { style: { gap: '16px', maxWidth: '680px' } },
-    h('div.card.pad.stack',
-      h('h2', 'General'),
+  const form = h('form',
+    section('General', 'The public URL is used in copied links. Leave empty to use the address in the browser.',
       field('Public URL', baseUrl),
       h('div.grid2', field('Login lasts (days)', days)),
       signup),
-    h('div.card.pad.stack',
-      h('h2', 'Uploads'),
+    section('Uploads', 'Keep the chunk size below your reverse proxy’s request body limit.',
       h('div.grid2',
         field('Max file size', mfs),
         field('Chunk size', chunk),
         field('Parallel uploads', par))),
-    h('div.card.pad.stack',
-      h('h2', 'New users'),
+    section('New users', 'Defaults for accounts created from now on.',
       h('div.grid2', field('Default quota', dq)),
       h('div.checks', perms)),
-    h('div', h('button.btn.primary', { type: 'submit' }, 'Save')));
+    h('section.section', h('div'), h('div', h('button.btn.primary', { type: 'submit' }, 'Save settings'))));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -1564,7 +1566,7 @@ function extOk(name, rules) {
 async function publicDropPage(slug) {
   let info;
   try { info = await api('GET', `/api/p/drops/${encodeURIComponent(slug)}`); } catch (e) {
-    return publicFrame(h('div.card.public-card', h('div.empty', h('div.big', icon('inbox')), h('h2', 'Drop not found'), h('p', e.message))));
+    return publicFrame(h('div.card.public-card', h('h1', 'Drop not found'), h('p.from', e.message)));
   }
   document.title = `${info.title} · tossr`;
   const card = h('div.card.public-card');
@@ -1575,7 +1577,7 @@ async function publicDropPage(slug) {
     info.description ? h('p.descr', info.description) : null,
   ];
   if (info.closed) {
-    card.append(...header(), h('div.empty', { style: { padding: '36px 0 10px' } }, h('div.big', icon('lock')), h('h2', 'Closed'), h('p', info.closed)));
+    card.append(...header(), h('p.notice', { style: { marginTop: '18px' } }, `This drop is closed: ${info.closed}`));
     return;
   }
   let password = '';
@@ -1604,7 +1606,7 @@ async function publicDropPage(slug) {
     if (info.max_files) chips.push(h('span.badge', `Max ${info.max_files} files`));
     if (info.remaining_bytes >= 0) chips.push(h('span.badge', `${fmtSize(info.remaining_bytes)} left`));
     if (info.allowed_types) chips.push(h('span.badge', info.allowed_types.split(',').join(' ')));
-    if (info.expires_at) chips.push(h('span.badge', icon('clock'), `Closes ${fmtDate(info.expires_at)}`));
+    if (info.expires_at) chips.push(h('span.badge', `Closes ${fmtDate(info.expires_at)}`));
 
     const name = h('input.input', { placeholder: info.require_name ? 'Required' : 'Optional', maxlength: 100, autocomplete: 'name' });
     const email = h('input.input', { type: 'email', placeholder: info.require_email ? 'Required' : 'Optional', maxlength: 200, autocomplete: 'email' });
@@ -1612,9 +1614,9 @@ async function publicDropPage(slug) {
     const accept = (info.allowed_types || '').split(',').filter(Boolean).join(',');
     const listEl = h('div.pfiles');
     const err = h('div.error-box.hidden');
-    const sendBtn = h('button.btn.primary.lg.block', { type: 'button', disabled: true }, icon('upload'), 'Send files');
+    const sendBtn = h('button.btn.primary.lg.block', { type: 'button', disabled: true }, h('span', 'Send files'));
     const dz = h('div.dropzone', { tabindex: 0, role: 'button' },
-      h('div.big', icon('upload')), h('strong', 'Drop files here'), h('span', 'or click to choose'));
+      h('strong', 'Drop files here'), h('span', 'or click to choose them'));
 
     const validate = (file) => {
       if (info.max_file_size && file.size > info.max_file_size) return `Too large (max ${fmtSize(info.max_file_size)})`;
@@ -1707,11 +1709,10 @@ async function publicDropPage(slug) {
       try { await api('POST', `/api/p/submissions/${sub.submission_id}/finish`, undefined, { 'X-Submission-Token': sub.token }); } catch { /* ignore */ }
       const ok = picked.length - failed.length;
       replace(card, h('div.success',
-        h('div.big', icon(ok ? 'check' : 'x')),
-        h('h1', ok ? 'Files sent!' : 'Upload failed'),
+        h('h1', ok ? 'Files sent' : 'Upload failed'),
         h('p.muted', { style: { marginTop: '6px' } }, ok ? `${ok} file${ok > 1 ? 's' : ''} delivered to ${info.owner}.` : 'Nothing could be uploaded.'),
         failed.length ? h('div.error-box', { style: { marginTop: '14px', textAlign: 'left' } }, failed.map(([p, e]) => h('div', `${p.file.name}: ${e.message}`))) : null,
-        h('button.btn.lg', { style: { marginTop: '22px' }, onclick: () => publicDropPage(slug) }, 'Send more files')));
+        h('button.btn', { style: { marginTop: '20px' }, onclick: () => publicDropPage(slug) }, 'Send more files')));
     }
   }
 }
@@ -1741,7 +1742,7 @@ async function publicSharePage(token, key = '') {
       pw.focus();
       return;
     }
-    return publicFrame(h('div.card.public-card', h('div.empty', h('div.big', icon('share')), h('h2', 'Link unavailable'), h('p', e.message))));
+    return publicFrame(h('div.card.public-card', h('h1', 'Link unavailable'), h('p.from', e.message)));
   }
   document.title = `${info.name} · tossr`;
   const q = key ? `?k=${encodeURIComponent(key)}` : '';
