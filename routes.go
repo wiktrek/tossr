@@ -101,6 +101,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/me/totp/enable", a.authed(a.handleTOTPEnable))
 	m.HandleFunc("POST /api/me/totp/disable", a.authed(a.handleTOTPDisable))
 	m.HandleFunc("POST /api/me/totp/recovery", a.authed(a.handleTOTPRecovery))
+	m.HandleFunc("GET /api/me/app-passwords", a.authed(a.handleListAppPasswords))
+	m.HandleFunc("POST /api/me/app-passwords", a.authed(a.handleCreateAppPassword))
+	m.HandleFunc("DELETE /api/me/app-passwords/{id}", a.authed(a.handleDeleteAppPassword))
 
 	// files
 	m.HandleFunc("GET /api/folders/{id}", a.authed(a.handleListFolder))
@@ -162,6 +165,10 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/p/shares/{token}/zip", a.h(a.handlePublicShareZip))
 	m.HandleFunc("POST /api/p/shares/{token}/uploads", a.h(a.handlePublicShareUpload))
 	m.HandleFunc("GET /api/p/shares/{token}/thumbs/{file}", a.h(a.handlePublicShareThumb))
+
+	// WebDAV (Basic auth with app passwords)
+	m.HandleFunc(davPrefix, a.handleDAV)
+	m.HandleFunc(davPrefix+"/", a.handleDAV)
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		_ = writeJSON(w, 404, map[string]any{"error": "not found"})

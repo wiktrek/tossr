@@ -1117,12 +1117,13 @@ function eventText(e) {
     case 'drop_deleted': return `Deleted drop ${t}`;
     case 'drop_upload': return `${d.from || 'Someone'} sent ${plural(d.files || 0, 'file')} (${fmtSize(d.size || 0)}) to ${t}`;
     case 'webhook_failed': return `Webhook for ${t} failed: ${d.error || 'no response'}`;
-    case 'file_deleted': return `Deleted ${t}`;
-    case 'folder_deleted': return `Deleted folder ${t} with ${plural(d.files || 0, 'file')}`;
+    case 'file_deleted': return `Deleted ${t}${d.via ? ` over ${d.via}` : ''}`;
+    case 'folder_deleted': return `Deleted folder ${t} with ${plural(d.files || 0, 'file')}${d.via ? ` over ${d.via}` : ''}`;
     case 'totp_enabled': return 'Turned on two-factor sign-in';
     case 'totp_disabled': return 'Turned off two-factor sign-in';
     case 'totp_reset': return `Turned off two-factor sign-in for ${t}`;
     case 'recovery_code_used': return `Signed in with a recovery code (${plural(d.left ?? 0, 'code')} left)`;
+    case 'webdav_login_failed': return `Failed WebDAV sign-in${d.agent ? ` (${d.agent})` : ''}`;
     case 'app_password_created': return `Created WebDAV password “${t}”`;
     case 'app_password_deleted': return `Removed WebDAV password “${t}”`;
     default: return `${e.kind.replaceAll('_', ' ')}${t ? ': ' + t : ''}`;
@@ -1496,7 +1497,10 @@ function section(title, desc, ...content) {
 async function settingsPage() {
   const seq = routeSeq;
   document.title = 'Settings · tossr';
-  const sessions = await api('GET', '/api/me/sessions').catch(() => []);
+  const [sessions, appPasswords] = await Promise.all([
+    api('GET', '/api/me/sessions').catch(() => []),
+    can('webdav') ? api('GET', '/api/me/app-passwords').catch(() => []) : null,
+  ]);
   if (!isCurrent(seq)) return;
   const u = state.user;
 
@@ -1539,9 +1543,59 @@ async function settingsPage() {
       section('Profile', 'Shown to people who use your drops.', profile),
       section('Password', 'Changing it signs out your other devices.', pwForm),
       section('Two-factor sign-in', 'Asks for a code from an authenticator app after your password.', twoFactorView(u)),
+      appPasswords ? section('WebDAV', 'Open your files as a network drive in Finder, Windows Explorer, a phone file manager or rclone. Sign in with your username and an app password.', webdavView(appPasswords)) : null,
       section('Appearance', null, themePicker()),
       section('Devices', 'Where you are signed in.', sessList),
       h('p.version', `tossr ${state.version}`)));
+}
+
+function webdavView(list) {
+  const url = `${baseURL().replace(/\/$/, '')}/dav/`;
+  const rows = list.map((p) => h('div.row', { style: { padding: '10px 0', borderBottom: '1px solid var(--border)' } },
+    h('span.ficon', icon('key')),
+    h('div.grow', { style: { minWidth: 0 } },
+      h('div', { style: { fontWeight: 550 } }, p.name),
+      h('div.small.faint.ellipsis', `created ${fmtDate(p.created_at, false)} · ${p.last_used_at ? `used ${timeAgo(p.last_used_at)}${p.last_ip ? ' from ' + p.last_ip : ''}` : 'never used'}`)),
+    h('button.btn.sm', {
+      type: 'button',
+      onclick: async () => {
+        if (!await confirmDialog(`Remove “${p.name}”?`, 'Anything signed in with it stops working.', { label: 'Remove' })) return;
+        try { await api('DELETE', `/api/me/app-passwords/${p.id}`); toast('App password removed'); route(); } catch (e) { fail(e); }
+      },
+    }, 'Remove')));
+  return h('div.stack',
+    h('dl.kv', h('dt', 'Address'), h('dd', linkBox(url, 'WebDAV')), h('dt', 'Username'), h('dd', state.user.username)),
+    rows.length ? h('div', rows) : null,
+    h('div', h('button.btn', { type: 'button', onclick: newAppPasswordDialog }, icon('plus'), 'New app password')));
+}
+
+function newAppPasswordDialog() {
+  const name = h('input.input', { placeholder: 'e.g. Laptop, Phone, Backup job', maxlength: 80, required: true });
+  modal({
+    title: 'New app password',
+    body: [h('p.muted', 'Create one per device, so you can remove it if the device is lost.'), field('Name', name)],
+    actions: [{ label: 'Cancel' }, {
+      label: 'Create', primary: true, submit: true,
+      onClick: async () => {
+        try {
+          const r = await api('POST', '/api/me/app-passwords', { name: name.value });
+          setTimeout(() => appPasswordDialog(r.app_password.name, r.password));
+          route();
+        } catch (e) { fail(e); return false; }
+      },
+    }],
+  });
+}
+
+function appPasswordDialog(name, pw) {
+  modal({
+    title: `App password for ${name}`,
+    body: [
+      h('p.muted', 'Enter it in the app together with your username. It is shown only now.'),
+      h('pre.codes', pw),
+    ],
+    actions: [{ label: 'Copy', onClick: () => { copyText(pw, 'Password'); return false; } }, { label: 'Done', primary: true }],
+  });
 }
 
 function passwordPrompt(title, text, action) {

@@ -183,6 +183,17 @@ var migrations = []string{
 	`ALTER TABLE files ADD COLUMN thumb INTEGER NOT NULL DEFAULT 0;`,
 	// 7: share links that accept uploads
 	`ALTER TABLE shares ADD COLUMN allow_upload INTEGER NOT NULL DEFAULT 0;`,
+	// 8: app passwords for WebDAV clients
+	`CREATE TABLE app_passwords (
+		id           TEXT PRIMARY KEY,
+		user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name         TEXT NOT NULL,
+		token_hash   TEXT NOT NULL UNIQUE,
+		created_at   INTEGER NOT NULL,
+		last_used_at INTEGER NOT NULL DEFAULT 0,
+		last_ip      TEXT NOT NULL DEFAULT ''
+	);
+	CREATE INDEX app_passwords_user ON app_passwords(user_id);`,
 }
 
 func migrate(db *sql.DB) error {

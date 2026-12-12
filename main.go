@@ -48,6 +48,7 @@ type App struct {
 	secret     []byte
 	masterKey  []byte
 	loginRL    *rateLimiter
+	davLocks   davLocks
 	publicRL   *rateLimiter
 	webAssets  map[string]asset
 	store      settingsStore

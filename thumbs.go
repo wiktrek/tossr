@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/bmp"
+	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 )
@@ -38,7 +38,7 @@ var thumbMimes = map[string]bool{
 	"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true, "image/bmp": true, "image/tiff": true,
 }
 
-func (s *storage) thumbsDir() string     { return filepath.Join(s.root, "thumbs") }
+func (s *storage) thumbsDir() string      { return filepath.Join(s.root, "thumbs") }
 func (a *App) thumbPath(id string) string { return filepath.Join(a.stor.thumbsDir(), id[:2], id) }
 
 // queueThumb asks the background worker for a thumbnail. If the queue is

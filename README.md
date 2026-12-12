@@ -6,6 +6,7 @@ Self-hosted file storage with **drops**: public upload links that let anyone sen
 - **Drops**: share `https://files.example.com/d/name` and receive files without the sender needing an account. Limits: file size, files per upload, total size, number of uploads, file types, closing date, password, required name/email.
 - **Drop notifications**: a webhook per drop fires when someone finishes sending files. ntfy, Discord, Slack and Gotify URLs get a readable message; any other URL gets JSON (`event`, `drop`, `submission`, `files`, `link`). Retried for a few minutes; failures show up in the activity log.
 - **Share links**: files or folders, with optional password, expiry and download limit. A folder link can also accept uploads, so people can add files to it without an account (needs the role permission).
+- **WebDAV**: mount your files as a network drive at `/dav/` (Finder, Windows Explorer, davfs2, rclone, phone file managers), signing in with per-device app passwords.
 - **Accounts**: two-factor sign-in (authenticator app codes, with recovery codes), admin panel, quotas, disable/enable, password reset with forced change, device sessions.
 - **Roles**: define roles such as "Family" or "Guest" with exactly what they may do: upload, organize, delete, drops, drop webhooks, share links, share links that accept uploads, WebDAV, and the longest allowed share link lifetime. Administrators can do everything.
 - **Activity log**: sign-ins and failed attempts, share link downloads, drop uploads, deletions and admin changes, with client addresses. Each user sees their own; admins see everything.
@@ -76,13 +77,24 @@ Files are encrypted before they leave tossr, so the NAS only ever sees ciphertex
 
 **systemd**: add `RequiresMountsFor=/mnt/nas/tossr` and the path to `ReadWritePaths`; see [`contrib/tossr.service`](contrib/tossr.service).
 
+## WebDAV
+
+In **Settings → WebDAV**, create an app password for each device, then connect to `https://files.example.com/dav/` with your username and that password. Your role needs the WebDAV permission, and the usual permissions apply: uploading, overwriting (needs delete too), renaming/moving and deleting.
+
+- **macOS**: Finder → Go → Connect to Server.
+- **Windows**: Explorer → This PC → Map network drive, or use a client such as RaiDrive or WinSCP. Windows only allows Basic auth over HTTPS.
+- **Linux**: `davs://files.example.com/dav/` in Files/Dolphin, or davfs2.
+- **rclone**: `rclone config create tossr webdav url=https://files.example.com/dav/ vendor=other user=you pass=$(rclone obscure APP-PASSWORD)`.
+
+Files written over WebDAV are encrypted like any other upload. Overwriting a file keeps it under the same share links. An upload that is cut off midway is discarded and the previous version stays. If your proxy limits request body size, large WebDAV uploads need that limit raised; the browser upload uses chunks and isn't affected.
+
 ## Security
 
 - **At rest**: files and in-progress uploads are encrypted with AES-256-GCM in 64 KiB segments, with a unique key per file derived from the master key. Every segment is authenticated, so tampered or truncated files are rejected. Plaintext never touches the disk.
 - **Keep the key separate**: without `TOSSR_ENCRYPTION_KEY`, the key is generated in `data/master.key`. Anyone who copies the whole data directory then has the key too. Pass the key through the environment or a secret for real protection, and **back it up**: without it the files can't be recovered.
 - **Not encrypted**: database metadata (file names, sizes, users). Use disk encryption if that matters to you.
 - **In transit**: use built-in TLS (`TOSSR_TLS_CERT`/`TOSSR_TLS_KEY`) or a TLS-terminating proxy. HSTS is sent over HTTPS.
-- **Accounts**: passwords are hashed with bcrypt. Optional two-factor sign-in uses standard TOTP codes; secrets are stored encrypted, a code can't be used twice, and recovery codes are stored hashed. If someone loses their phone and codes, an admin can turn it off for them (or `tossr user 2fa-off <name>`). Sessions are random tokens stored hashed. Login, drop and share passwords are rate-limited. Disabling an account signs it out and turns off its drops and links. The last admin can't be demoted, disabled or deleted.
+- **Accounts**: passwords are hashed with bcrypt. Optional two-factor sign-in uses standard TOTP codes; secrets are stored encrypted, a code can't be used twice, and recovery codes are stored hashed. If someone loses their phone and codes, an admin can turn it off for them (or `tossr user 2fa-off <name>`). Sessions are random tokens stored hashed. Login, drop and share passwords and WebDAV sign-ins are rate-limited. App passwords are random, stored hashed, and can't be used to sign in to the web interface. Disabling an account signs it out and turns off its drops and links. The last admin can't be demoted, disabled or deleted.
 - **Web**: CSRF header check on all API writes; `HttpOnly` and `SameSite` cookies; strict CSP. Uploaded files are never rendered as HTML.
 - **Container**: distroless, non-root, read-only root filesystem, all capabilities dropped.
 
