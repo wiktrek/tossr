@@ -16,9 +16,9 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /tossr /tossr
 COPY --from=build --chown=65532:65532 /data /data
-ENV TOSSR_DATA=/data TOSSR_ADDR=:8080
+ENV TOSSR_DATA=/data
 VOLUME ["/data"]
-EXPOSE 8080
+EXPOSE 8080 80 443
 USER nonroot:nonroot
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/tossr", "healthcheck"]
 ENTRYPOINT ["/tossr"]

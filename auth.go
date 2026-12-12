@@ -32,6 +32,7 @@ type User struct {
 	LastLoginAt        int64  `json:"last_login_at"`
 	TOTPEnabled        bool   `json:"totp_enabled"`
 	RecoveryLeft       int    `json:"recovery_left"`
+	StripMetadata      bool   `json:"strip_metadata"` // clean photos this user uploads
 }
 
 // can reports whether the user has a permission; admins can do everything.
@@ -53,7 +54,7 @@ func requirePerm(u *User, p string) error {
 const userCols = `u.id, u.username, u.display_name, u.email, u.is_admin, u.disabled, u.must_change_password,
 	u.quota_bytes, COALESCE(u.role_id,''), COALESCE(r.name,''), COALESCE(r.perms,'{}'), COALESCE(r.max_share_days,0),
 	u.created_at, u.last_login_at, u.totp_secret<>'',
-	CASE WHEN u.recovery_codes='' THEN 0 ELSE json_array_length(u.recovery_codes) END`
+	CASE WHEN u.recovery_codes='' THEN 0 ELSE json_array_length(u.recovery_codes) END, u.strip_metadata`
 
 // userJoin joins the role, for use with userCols.
 const userJoin = `users u LEFT JOIN roles r ON r.id = u.role_id`
@@ -62,7 +63,7 @@ func scanUser(s interface{ Scan(...any) error }, extra ...any) (*User, error) {
 	u := &User{}
 	var perms string
 	dst := []any{&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.IsAdmin, &u.Disabled, &u.MustChangePassword,
-		&u.Quota, &u.RoleID, &u.Role, &perms, &u.MaxShareDays, &u.CreatedAt, &u.LastLoginAt, &u.TOTPEnabled, &u.RecoveryLeft}
+		&u.Quota, &u.RoleID, &u.Role, &perms, &u.MaxShareDays, &u.CreatedAt, &u.LastLoginAt, &u.TOTPEnabled, &u.RecoveryLeft, &u.StripMetadata}
 	if err := s.Scan(append(dst, extra...)...); err != nil {
 		return u, err
 	}
@@ -443,18 +444,33 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request, u *Us
 // PATCH /api/me — users edit their own profile.
 func (a *App) handleUpdateMe(w http.ResponseWriter, r *http.Request, u *User) error {
 	var body struct {
-		DisplayName string `json:"display_name"`
-		Email       string `json:"email"`
+		DisplayName   *string `json:"display_name"`
+		Email         *string `json:"email"`
+		StripMetadata *bool   `json:"strip_metadata"`
 	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	dn, email, err := normalizeProfile(body.DisplayName, body.Email)
-	if err != nil {
-		return err
+	if body.DisplayName != nil || body.Email != nil {
+		dn, email := u.DisplayName, u.Email
+		if body.DisplayName != nil {
+			dn = *body.DisplayName
+		}
+		if body.Email != nil {
+			email = *body.Email
+		}
+		dn, email, err := normalizeProfile(dn, email)
+		if err != nil {
+			return err
+		}
+		if _, err := a.db.Exec(`UPDATE users SET display_name=?, email=? WHERE id=?`, dn, email, u.ID); err != nil {
+			return uniqueErr(err)
+		}
 	}
-	if _, err := a.db.Exec(`UPDATE users SET display_name=?, email=? WHERE id=?`, dn, email, u.ID); err != nil {
-		return uniqueErr(err)
+	if body.StripMetadata != nil {
+		if _, err := a.db.Exec(`UPDATE users SET strip_metadata=? WHERE id=?`, *body.StripMetadata, u.ID); err != nil {
+			return err
+		}
 	}
 	return writeJSON(w, 200, map[string]any{"ok": true})
 }

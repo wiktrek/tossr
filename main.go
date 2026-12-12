@@ -38,20 +38,24 @@ type Config struct {
 	SecureCookie bool
 	TLSCert      string
 	TLSKey       string
+	Domain       string // automatic HTTPS with Let's Encrypt
+	HTTPAddr     string // with Domain: plain HTTP for certificate checks and redirects
+	ACMEEmail    string
 }
 
 type App struct {
-	cfg        Config
-	db         *sql.DB
-	stor       *storage
-	thumbQueue chan string
-	secret     []byte
-	masterKey  []byte
-	loginRL    *rateLimiter
-	davLocks   davLocks
-	publicRL   *rateLimiter
-	webAssets  map[string]asset
-	store      settingsStore
+	cfg          Config
+	db           *sql.DB
+	stor         *storage
+	thumbQueue   chan string
+	secret       []byte
+	masterKey    []byte
+	keyInDataDir bool
+	loginRL      *rateLimiter
+	davLocks     davLocks
+	publicRL     *rateLimiter
+	webAssets    map[string]asset
+	store        settingsStore
 }
 
 func loadConfig() Config {
@@ -65,6 +69,21 @@ func loadConfig() Config {
 		SecureCookie: envBool("TOSSR_SECURE_COOKIE", false),
 		TLSCert:      env("TOSSR_TLS_CERT", ""),
 		TLSKey:       env("TOSSR_TLS_KEY", ""),
+		Domain:       strings.ToLower(strings.TrimSpace(env("TOSSR_DOMAIN", ""))),
+		ACMEEmail:    env("TOSSR_ACME_EMAIL", ""),
+	}
+	if c.Domain != "" {
+		// one setting for a public server: HTTPS on 443, HTTP on 80 for redirects
+		c.Domain = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(c.Domain, "https://"), "http://"), "/")
+		c.Addr = env("TOSSR_ADDR", ":443")
+		c.HTTPAddr = env("TOSSR_HTTP_ADDR", ":80")
+		c.SecureCookie = true
+		if c.BaseURL == "" {
+			c.BaseURL = "https://" + c.Domain
+		}
+		if c.TLSCert != "" {
+			log.Fatal("set either TOSSR_DOMAIN (automatic certificates) or TOSSR_TLS_CERT/TOSSR_TLS_KEY, not both")
+		}
 	}
 	if c.StorageDir == "" {
 		c.StorageDir = c.DataDir
@@ -100,7 +119,7 @@ func newApp(cfg Config) (*App, error) {
 		return nil, err
 	}
 	a.db = db
-	if a.masterKey, err = loadMasterKey(filepath.Join(cfg.DataDir, "master.key")); err != nil {
+	if a.masterKey, a.keyInDataDir, err = loadMasterKey(filepath.Join(cfg.DataDir, "master.key")); err != nil {
 		return nil, err
 	}
 	if a.secret, err = loadSecret(filepath.Join(cfg.DataDir, "secret.key")); err != nil {
@@ -167,8 +186,14 @@ func main() {
 			}
 		}
 		log.Printf("tossr %s listening on %s (data: %s)", version, cfg.Addr, where)
+		a.logSecurityChecks()
+		if n, _ := a.userCount(); n == 0 {
+			log.Printf("no accounts yet: open %s to create the admin account", a.firstRunURL())
+		}
 		var err error
-		if cfg.TLSCert != "" && cfg.TLSKey != "" {
+		if cfg.Domain != "" {
+			err = a.serveAutoTLS(srv)
+		} else if cfg.TLSCert != "" && cfg.TLSKey != "" {
 			srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 			err = srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
 		} else {
@@ -203,6 +228,7 @@ Usage:
   tossr backup <file.db>            consistent database snapshot, safe while running
   tossr backup --full <file.tar|->  database snapshot plus stored (encrypted) files
   tossr verify [--quick]            check every file decrypts; --quick only checks presence and size
+  tossr key                         print a new encryption key for TOSSR_ENCRYPTION_KEY
   tossr healthcheck                 exit 0 if the server answers (for Docker)
   tossr version
 
@@ -212,6 +238,10 @@ Configuration is done with environment variables, see README.md.
 	}
 	if args[0] == "version" {
 		fmt.Println(version)
+		return 0
+	}
+	if args[0] == "key" {
+		fmt.Println(newKeyText())
 		return 0
 	}
 	if args[0] == "healthcheck" {
@@ -388,6 +418,9 @@ Configuration is done with environment variables, see README.md.
 // healthcheck pings the local server; used by Docker's HEALTHCHECK (distroless has no curl).
 func healthcheck() int {
 	addr := env("TOSSR_ADDR", ":8080")
+	if env("TOSSR_DOMAIN", "") != "" {
+		addr = env("TOSSR_HTTP_ADDR", ":80") // the HTTP side answers /healthz too
+	}
 	if strings.HasPrefix(addr, ":") {
 		addr = "127.0.0.1" + addr
 	} else if host, port, err := net.SplitHostPort(addr); err == nil && (host == "0.0.0.0" || host == "::" || host == "") {
@@ -395,7 +428,7 @@ func healthcheck() int {
 	}
 	scheme := "http"
 	c := http.Client{Timeout: 3 * time.Second}
-	if env("TOSSR_TLS_CERT", "") != "" {
+	if env("TOSSR_TLS_CERT", "") != "" && env("TOSSR_DOMAIN", "") == "" {
 		scheme = "https" // local self-check only; the certificate is for the public name
 		c.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	}

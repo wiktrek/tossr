@@ -22,6 +22,7 @@ type Event struct {
 	Target     string         `json:"target"`
 	Detail     map[string]any `json:"detail,omitempty"`
 	IP         string         `json:"ip"`
+	NoIP       bool           `json:"-"` // the sender asked not to be tracked
 	detailJSON string
 }
 
@@ -31,7 +32,9 @@ func (a *App) logEvent(r *http.Request, e Event) {
 	if e.Owner == "" {
 		e.Owner = e.Actor
 	}
-	if r != nil && e.IP == "" {
+	if e.NoIP {
+		e.IP = ""
+	} else if r != nil && e.IP == "" {
 		e.IP = a.clientIP(r)
 	}
 	detail := ""

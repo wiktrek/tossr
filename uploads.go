@@ -6,6 +6,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -31,12 +32,23 @@ type uploadSlot struct {
 type uploadRow struct {
 	ID, TokenHash, UserID, FolderID, DropID, SubmissionID, Name string
 	Size, Received                                              int64
+	StripMetadata                                               bool
 }
 
-func (a *App) createUploadSlot(q querier, userID, folderID, dropID, submissionID, name string, size int64) (*uploadSlot, error) {
+// privacy options for uploads, set by the owner of a drop or link
+type privacy struct {
+	StripMetadata bool `json:"strip_metadata"` // remove location etc. from photos
+	RandomNames   bool `json:"random_names"`   // replace file names
+	HideIP        bool `json:"hide_ip"`        // don't record the sender's address or device
+}
+
+func (a *App) createUploadSlot(q querier, userID, folderID, dropID, submissionID, name string, size int64, p privacy) (*uploadSlot, error) {
 	s := &uploadSlot{ID: newID(), Token: randToken(24), Name: name}
-	_, err := q.Exec(`INSERT INTO uploads(id, token_hash, user_id, folder_id, drop_id, submission_id, name, size, received, created_at)
-		VALUES(?,?,?,?,?,?,?,?,0,?)`, s.ID, hashToken(s.Token), userID, nullable(folderID), nullable(dropID), nullable(submissionID), name, size, now())
+	if p.RandomNames {
+		name = randomFileName(name)
+	}
+	_, err := q.Exec(`INSERT INTO uploads(id, token_hash, user_id, folder_id, drop_id, submission_id, name, size, received, created_at, strip_metadata)
+		VALUES(?,?,?,?,?,?,?,?,0,?,?)`, s.ID, hashToken(s.Token), userID, nullable(folderID), nullable(dropID), nullable(submissionID), name, size, now(), p.StripMetadata)
 	return s, err
 }
 
@@ -101,7 +113,7 @@ func (a *App) handleInitUpload(w http.ResponseWriter, r *http.Request, u *User) 
 				return err
 			}
 		}
-		s, err := a.createUploadSlot(tx, u.ID, folder, "", "", sanitizeName(f.Name), f.Size)
+		s, err := a.createUploadSlot(tx, u.ID, folder, "", "", sanitizeName(f.Name), f.Size, privacy{StripMetadata: u.StripMetadata})
 		if err != nil {
 			return err
 		}
@@ -144,8 +156,8 @@ func (a *App) lockUpload(id string) func() {
 
 func (a *App) loadUpload(id, token string) (*uploadRow, error) {
 	u := &uploadRow{}
-	err := a.db.QueryRow(`SELECT id, token_hash, user_id, COALESCE(folder_id,''), COALESCE(drop_id,''), COALESCE(submission_id,''), name, size, received
-		FROM uploads WHERE id=?`, id).Scan(&u.ID, &u.TokenHash, &u.UserID, &u.FolderID, &u.DropID, &u.SubmissionID, &u.Name, &u.Size, &u.Received)
+	err := a.db.QueryRow(`SELECT id, token_hash, user_id, COALESCE(folder_id,''), COALESCE(drop_id,''), COALESCE(submission_id,''), name, size, received, strip_metadata
+		FROM uploads WHERE id=?`, id).Scan(&u.ID, &u.TokenHash, &u.UserID, &u.FolderID, &u.DropID, &u.SubmissionID, &u.Name, &u.Size, &u.Received, &u.StripMetadata)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !tokenMatches(token, u.TokenHash)) {
 		return nil, errf(404, "upload not found or expired")
 	}
@@ -235,6 +247,18 @@ func detectMime(r io.Reader, name string) string {
 	return http.DetectContentType(buf[:n])
 }
 
+// sniffBlob detects a stored file's type from its first bytes.
+func (a *App) sniffBlob(p string, size int64) string {
+	blob, err := a.openBlob(p, size)
+	if err != nil {
+		return ""
+	}
+	defer blob.Close()
+	buf := make([]byte, 512)
+	n, _ := io.ReadFull(blob, buf)
+	return http.DetectContentType(buf[:n])
+}
+
 func (a *App) finalizeUpload(up *uploadRow) (*File, error) {
 	var sniff io.Reader
 	if blob, err := a.openBlob(a.tmpPath(up.ID), up.Size); err == nil {
@@ -242,6 +266,14 @@ func (a *App) finalizeUpload(up *uploadRow) (*File, error) {
 		sniff = blob
 	}
 	mt := detectMime(sniff, up.Name)
+	if up.StripMetadata {
+		// go by the content, not the name: a photo renamed to .txt still has its location
+		if size, err := a.scrubBlob(a.tmpPath(up.ID), up.Size, a.sniffBlob(a.tmpPath(up.ID), up.Size)); err != nil {
+			log.Printf("upload %s: couldn't remove metadata: %v", up.ID, err)
+		} else {
+			up.Size = size
+		}
+	}
 	tx, err := a.db.Begin()
 	if err != nil {
 		return nil, err

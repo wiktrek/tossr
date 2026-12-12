@@ -13,11 +13,14 @@ User=tossr
 Group=tossr
 ExecStart=/usr/local/bin/tossr
 Environment=TOSSR_DATA=/var/lib/tossr
-Environment=TOSSR_ADDR=127.0.0.1:8080
 #Environment=TOSSR_STORAGE=/mnt/nas/tossr
-#Environment=TOSSR_BASE_URL=https://files.example.com
-#Environment=TOSSR_TRUST_PROXY=true
-# put TOSSR_ENCRYPTION_KEY=... in this file (chmod 600), outside the data dir
+# Either behind a reverse proxy (see Caddyfile):
+Environment=TOSSR_ADDR=127.0.0.1:8080
+Environment=TOSSR_TRUST_PROXY=true
+# or as a public server with automatic HTTPS: comment out the two lines above and uncomment these
+#Environment=TOSSR_DOMAIN=files.example.com
+#AmbientCapabilities=CAP_NET_BIND_SERVICE
+# put TOSSR_ENCRYPTION_KEY=... (from: tossr key) in this file, chmod 600, outside the data dir
 EnvironmentFile=-/etc/tossr/env
 Restart=on-failure
 NoNewPrivileges=true

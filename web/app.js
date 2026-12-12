@@ -585,7 +585,7 @@ const routes = [
   [/^\/shares$/, () => sharesPage(), 'app'],
   [/^\/activity$/, () => activityPage(), 'app'],
   [/^\/settings$/, () => settingsPage(), 'app'],
-  [/^\/admin(?:\/(settings|activity|roles))?$/, (m) => adminPage(m[1] || 'users'), 'app'],
+  [/^\/admin(?:\/(settings|activity|roles|security))?$/, (m) => adminPage(m[1] || 'users'), 'app'],
 ];
 
 let routeSeq = 0;
@@ -745,9 +745,14 @@ function authPage(mode) {
       }
     } finally { btn.disabled = false; }
   });
+  const local = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?$)/.test(location.hostname) || location.hostname.endsWith('.local');
+  const insecure = location.protocol === 'http:' && !local
+    ? h('p.notice.small', 'This connection isn\'t encrypted (no HTTPS). Your password and files can be read by others on the network.')
+    : null;
   replace(app, h('div.auth', h('div.card',
     h('div.brand', h('img', { src: '/favicon.svg', alt: '' }), 'tossr'),
     h('p.lead', titles[mode]),
+    insecure,
     form,
     mode === 'login' && state.signup ? h('p.small.muted', { style: { marginTop: '16px' } }, 'No account? ', h('a', { href: '/signup', 'data-link': true }, 'Sign up')) : null,
     mode === 'signup' ? h('p.small.muted', { style: { marginTop: '16px' } }, 'Have an account? ', h('a', { href: '/login', 'data-link': true }, 'Log in')) : null)));
@@ -1005,7 +1010,7 @@ const EXPIRY_OPTS = [['0', 'Never expires'], ['3600', '1 hour'], ['86400', '1 da
 
 function shareMeta(s) {
   const parts = [];
-  if (s.allow_upload) parts.push('accepts uploads');
+  if (s.allow_upload) parts.push(s.strip_metadata || s.random_names || s.hide_ip ? 'accepts uploads (private)' : 'accepts uploads');
   if (s.has_password) parts.push('password');
   if (s.expires_at) parts.push(timeLeft(s.expires_at));
   parts.push(s.max_downloads ? `${s.downloads}/${s.max_downloads} downloads` : `${s.downloads} downloads`);
@@ -1039,7 +1044,22 @@ async function shareDialog({ file, folder }) {
   const maxd = h('input.input', { type: 'number', min: '0', placeholder: 'Unlimited downloads' });
   const pw = h('input.input', { type: 'text', placeholder: 'No password', autocomplete: 'off' });
   const upl = folder && can('share_upload') ? checkbox('People with the link can also upload files here', false) : null;
-  const opts = h('details.more', h('summary', 'Options'), h('div.stack', { style: { marginTop: '10px' } }, h('div.grid2', exp, maxd), pw, upl));
+  const uplOn = () => !!(upl && upl.querySelector('input').checked);
+  const privacy = privacyChecks();
+  const uplOpts = h('div.stack.hidden', { style: { gap: '10px', paddingLeft: '24px' } }, privacy.el);
+  const warn = h('p.notice.small.hidden');
+  const checkWarn = () => {
+    uplOpts.classList.toggle('hidden', !uplOn());
+    const msgs = [];
+    if (folder && !pw.value && !+exp.value) msgs.push('Anyone with this link can see everything in this folder, including files you add later.');
+    if (uplOn() && !pw.value && !+exp.value) msgs.push('They can also add files to it, using your storage, until you remove the link. Set an expiry or password.');
+    warn.textContent = msgs.join(' ');
+    warn.classList.toggle('hidden', !msgs.length);
+  };
+  const opts = h('details.more', h('summary', 'Options'), h('div.stack', { style: { marginTop: '10px' } }, h('div.grid2', exp, maxd), pw, upl, uplOpts, warn));
+  opts.addEventListener('input', checkWarn);
+  opts.addEventListener('change', checkWarn);
+  opts.addEventListener('toggle', checkWarn);
   const create = h('button.btn.primary.block', {
     type: 'button',
     onclick: async () => {
@@ -1048,12 +1068,13 @@ async function shareDialog({ file, folder }) {
         const s = await api('POST', '/api/shares', {
           file_id: file ? file.id : '', folder_id: folder ? folder.id : '', password: pw.value,
           expires_at: +exp.value ? Math.floor(Date.now() / 1000) + +exp.value : 0, max_downloads: +maxd.value || 0,
-          allow_upload: !!(upl && upl.querySelector('input').checked),
+          allow_upload: uplOn(), ...(uplOn() ? privacy.value() : {}),
         });
         await copyText(`${baseURL()}/s/${s.token}`, 'Link');
         list = [s, ...list]; renderLinks();
         pw.value = ''; maxd.value = ''; resetExp(); opts.open = false;
         if (upl) upl.querySelector('input').checked = false;
+        privacy.reset(); checkWarn();
       } catch (err) { fail(err); } finally { create.disabled = false; }
     },
   }, icon('share'), 'Create link');
@@ -1083,6 +1104,40 @@ async function sharesPage() {
         },
       }, icon('trash'))))));
   setMain(head, h('div.card', h('table.table', h('tbody', rows))));
+}
+
+// ---------------------------------------------------------------- privacy
+
+const METADATA_NOTE = 'Photos (JPEG, PNG, WebP) lose their location, camera and author details. Other files, such as PDFs, documents, videos and iPhone HEIC photos, are kept as they are and can still contain names or locations.';
+
+// three privacy checkboxes for uploads from other people
+function privacyChecks(p = {}) {
+  const strip = checkbox('Remove location and camera details from photos', !!p.strip_metadata);
+  const names = checkbox('Replace file names with random ones', !!p.random_names);
+  const ip = checkbox("Don't record senders' IP address or device", !!p.hide_ip);
+  const on = (c) => c.querySelector('input').checked;
+  return {
+    el: h('div.stack', { style: { gap: '8px' } }, h('div.checks.col', strip, names, ip), h('p.small.faint', METADATA_NOTE)),
+    value: () => ({ strip_metadata: on(strip), random_names: on(names), hide_ip: on(ip) }),
+    reset: () => [strip, names, ip].forEach((c) => { c.querySelector('input').checked = false; }),
+  };
+}
+
+// what a sender is told about how their upload is handled
+function privacyNote(p) {
+  if (!p) return null;
+  const parts = [];
+  if (p.strip_metadata) parts.push('location and camera details are removed from photos');
+  if (p.random_names) parts.push('file names are replaced');
+  if (p.hide_ip) parts.push('your IP address is not recorded');
+  if (!parts.length) return null;
+  const text = parts.join(', ');
+  return h('p.small.muted.privacy-note', icon('shield'), `${text[0].toUpperCase()}${text.slice(1)}.`);
+}
+
+// text with `code` spans
+function richText(t) {
+  return t.split('`').map((part, i) => (i % 2 ? h('code', part) : part));
 }
 
 // ---------------------------------------------------------------- activity log
@@ -1260,6 +1315,16 @@ function dropEditor(d) {
   const allowMsg = checkbox('Allow a message', d.allow_message);
   const subf = checkbox('Folder per upload', d.subfolders);
   const val = (c) => c.querySelector('input').checked;
+  const privacy = privacyChecks(d);
+  const privacyBox = h('details.more', { open: !!(d.strip_metadata || d.random_names || d.hide_ip) },
+    h('summary', 'Privacy'), h('div', { style: { marginTop: '12px' } }, privacy.el));
+  // a drop with no password, size limit or closing date is open to anyone forever
+  const openWarn = h('p.notice.small');
+  const checkOpen = () => {
+    const open = !pw.value && !(d.has_password && !(clearPw && val(clearPw))) && !maxTotal.getBytes() && !expires.value;
+    openWarn.textContent = 'Anyone who finds this link can upload as much as they like, for as long as the drop is open. Consider setting a total size, a closing date or a password.';
+    openWarn.classList.toggle('hidden', !open);
+  };
 
   // notifications
   const hookUrl = h('input.input', { type: 'url', value: d.webhook_url || '', placeholder: 'https://ntfy.sh/my-topic' });
@@ -1294,10 +1359,13 @@ function dropEditor(d) {
         field('Closes on', expires),
         field('Password', pw), clearPw ? h('div', { style: { alignSelf: 'end', paddingBottom: '8px' } }, clearPw) : h('div')),
       h('div.checks', reqName, reqEmail, allowMsg, subf)));
+  more.addEventListener('input', checkOpen);
+  more.addEventListener('change', checkOpen);
+  checkOpen();
 
   modal({
     title: isNew ? 'New drop' : 'Edit drop', cls: 'wide',
-    body: [field('Title', title), field('Description', desc), more, hooks],
+    body: [field('Title', title), field('Description', desc), more, openWarn, privacyBox, hooks],
     actions: [{ label: 'Cancel' }, {
       label: isNew ? 'Create' : 'Save', primary: true, submit: true,
       onClick: async () => {
@@ -1307,7 +1375,7 @@ function dropEditor(d) {
           max_files: +maxFiles.value || 0, max_submissions: +maxSubs.value || 0, allowed_types: types.value,
           expires_at: expires.value ? Math.floor(new Date(expires.value).getTime() / 1000) : 0,
           require_name: val(reqName), require_email: val(reqEmail), allow_message: val(allowMsg), subfolders: val(subf), active: d.active,
-          webhook_url: hookUrl.value.trim(), webhook_format: hookFmt.value,
+          webhook_url: hookUrl.value.trim(), webhook_format: hookFmt.value, ...privacy.value(),
         };
         if (pw.value) payload.password = pw.value;
         else if (clearPw && val(clearPw)) payload.password = '';
@@ -1543,10 +1611,24 @@ async function settingsPage() {
       section('Profile', 'Shown to people who use your drops.', profile),
       section('Password', 'Changing it signs out your other devices.', pwForm),
       section('Two-factor sign-in', 'Asks for a code from an authenticator app after your password.', twoFactorView(u)),
+      section('Privacy', null, privacySetting(u)),
       appPasswords ? section('WebDAV', 'Open your files as a network drive in Finder, Windows Explorer, a phone file manager or rclone. Sign in with your username and an app password.', webdavView(appPasswords)) : null,
       section('Appearance', null, themePicker()),
       section('Devices', 'Where you are signed in.', sessList),
       h('p.version', `tossr ${state.version}`)));
+}
+
+function privacySetting(u) {
+  const box = checkbox('Remove location and camera details from photos I upload', !!u.strip_metadata);
+  box.querySelector('input').addEventListener('change', async (e) => {
+    try {
+      await api('PATCH', '/api/me', { strip_metadata: e.target.checked });
+      state.user.strip_metadata = e.target.checked;
+      toast(e.target.checked ? 'Photos you upload will be cleaned' : 'Photos you upload are kept as they are');
+    } catch (ex) { e.target.checked = !e.target.checked; fail(ex); }
+  });
+  return h('div.stack', { style: { gap: '8px' } }, box,
+    h('p.small.faint', 'Applies to uploads in the browser from now on. Files you already have, and files added over WebDAV, are not changed. ' + METADATA_NOTE));
 }
 
 function webdavView(list) {
@@ -1723,14 +1805,17 @@ async function adminPage(tab = 'users') {
   const seq = routeSeq;
   if (!state.user.is_admin) return navigate('/', true);
   document.title = 'Administration · tossr';
-  const [data, roles] = await Promise.all([api('GET', '/api/admin/users'), api('GET', '/api/admin/roles')]);
+  const [data, roles, checks] = await Promise.all([api('GET', '/api/admin/users'), api('GET', '/api/admin/roles'), api('GET', '/api/admin/security').catch(() => [])]);
+  const warnings = checks.filter((c) => c.level === 'warn').length;
   if (!isCurrent(seq)) return;
   adminRoles = roles;
   const tabs = h('div.tabs',
     h(`a${tab === 'users' ? '.active' : ''}`, { href: '/admin', 'data-link': true }, icon('users'), 'Users', h('span.count', data.users.length)),
     h(`a${tab === 'roles' ? '.active' : ''}`, { href: '/admin/roles', 'data-link': true }, icon('shield'), 'Roles', h('span.count', roles.roles.length)),
     h(`a${tab === 'settings' ? '.active' : ''}`, { href: '/admin/settings', 'data-link': true }, icon('settings'), 'Server settings'),
-    h(`a${tab === 'activity' ? '.active' : ''}`, { href: '/admin/activity', 'data-link': true }, icon('clock'), 'Activity'));
+    h(`a${tab === 'activity' ? '.active' : ''}`, { href: '/admin/activity', 'data-link': true }, icon('clock'), 'Activity'),
+    h(`a${tab === 'security' ? '.active' : ''}`, { href: '/admin/security', 'data-link': true }, icon('lock'), 'Security',
+      warnings ? h('span.count.warn', warnings) : null));
   const head = h('div.page-head',
     h('h1.grow', 'Administration'),
     tab === 'users' ? h('button.btn.primary', { onclick: () => userEditor(null, data.settings) }, icon('plus'), 'Add user') : null,
@@ -1740,8 +1825,21 @@ async function adminPage(tab = 'users') {
     settings: () => serverSettingsView(data.settings),
     roles: () => rolesView(),
     activity: () => activityView('/api/admin/activity', { admin: true }),
+    security: () => securityView(checks),
   }[tab] || (() => usersView(data));
   setMain(head, tabs, view());
+}
+
+function securityView(checks) {
+  if (!checks.length) {
+    return h('div.card', h('div.empty', h('h2', 'No problems found'), h('p', 'tossr checks its setup each time you open this page.')));
+  }
+  const order = { warn: 0, info: 1 };
+  return h('div.stack', { style: { gap: '10px' } },
+    [...checks].sort((a, b) => order[a.level] - order[b.level]).map((c) => h(`div.card.check.${c.level}`,
+      h('div.row', { style: { alignItems: 'flex-start' } },
+        h('span.ficon', icon(c.level === 'warn' ? 'shield' : 'check')),
+        h('div.grow', h('div.title', c.title), h('p.small.muted', richText(c.detail)))))));
 }
 
 function usersView(data) {
@@ -2097,7 +2195,7 @@ async function publicDropPage(slug) {
     fields.push(h('div.grid2', field(info.require_name ? 'Your name' : 'Your name (optional)', name), field(info.require_email ? 'Your email' : 'Email (optional)', email)));
     if (msg) fields.push(field('Message', msg));
 
-    replace(card, ...header(), chips.length ? h('div.chips', chips) : null,
+    replace(card, ...header(), chips.length ? h('div.chips', chips) : null, privacyNote(info.privacy),
       h('div.stack', { style: { marginTop: '22px', gap: '14px' } }, dz, listEl, ...fields, err, sendBtn));
 
     async function send() {
@@ -2248,7 +2346,7 @@ function shareUploader(t, q, info, done) {
   dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
   dz.addEventListener('dragleave', () => dz.classList.remove('over'));
   dz.addEventListener('drop', async (e) => { e.preventDefault(); dz.classList.remove('over'); send(await filesFromDrop(e.dataTransfer)); });
-  return h('div.stack', { style: { marginTop: '18px', gap: '8px' } }, dz, progress);
+  return h('div.stack', { style: { marginTop: '18px', gap: '8px' } }, dz, privacyNote(info.privacy), progress);
 }
 
 // ---------------------------------------------------------------- boot

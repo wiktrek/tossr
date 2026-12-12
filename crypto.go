@@ -44,36 +44,55 @@ const (
 
 var errCorrupt = errors.New("stored file failed integrity check")
 
-// loadMasterKey reads TOSSR_ENCRYPTION_KEY (base64 or hex, 32 bytes) or
-// falls back to <data>/master.key, generating it on first start.
-func loadMasterKey(path string) ([]byte, error) {
-	if v := strings.TrimSpace(os.Getenv("TOSSR_ENCRYPTION_KEY")); v != "" {
+// loadMasterKey reads TOSSR_ENCRYPTION_KEY or the file named by
+// TOSSR_ENCRYPTION_KEY_FILE (base64 or hex, 32 bytes), or falls back to
+// <data>/master.key, generating it on first start. inData reports the
+// fallback, which is weaker: the key sits next to the data it protects.
+func loadMasterKey(path string) (key []byte, inData bool, err error) {
+	v, from := strings.TrimSpace(os.Getenv("TOSSR_ENCRYPTION_KEY")), "TOSSR_ENCRYPTION_KEY"
+	if f := os.Getenv("TOSSR_ENCRYPTION_KEY_FILE"); v == "" && f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, false, fmt.Errorf("TOSSR_ENCRYPTION_KEY_FILE: %w", err)
+		}
+		v, from = strings.TrimSpace(string(b)), f
+	}
+	if v != "" {
 		for _, dec := range []func(string) ([]byte, error){base64.StdEncoding.DecodeString, base64.RawURLEncoding.DecodeString, hex.DecodeString} {
 			if k, err := dec(v); err == nil && len(k) == 32 {
-				return k, nil
+				return k, false, nil
 			}
 		}
-		return nil, errors.New("TOSSR_ENCRYPTION_KEY must be 32 bytes, base64 or hex encoded (openssl rand -base64 32)")
+		return nil, false, fmt.Errorf("%s must hold a 32-byte key, base64 or hex encoded (create one with: tossr key)", from)
 	}
 	k, err := os.ReadFile(path)
 	if err == nil {
 		if len(k) != 32 {
-			return nil, fmt.Errorf("%s is corrupt (expected 32 bytes)", path)
+			return nil, true, fmt.Errorf("%s is corrupt (expected 32 bytes)", path)
 		}
-		return k, nil
+		return k, true, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return nil, true, err
 	}
 	k = make([]byte, 32)
 	if _, err := rand.Read(k); err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	if err := os.WriteFile(path, k, 0o600); err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	log.Printf("generated encryption key at %s — back it up; without it stored files can't be decrypted", path)
-	return k, nil
+	return k, true, nil
+}
+
+// newKeyText returns a fresh encryption key, base64 encoded.
+func newKeyText() string {
+	k := make([]byte, 32)
+	if _, err := rand.Read(k); err != nil {
+		panic(err)
+	}
+	return base64.StdEncoding.EncodeToString(k)
 }
 
 func (a *App) fileAEAD(salt []byte) (cipher.AEAD, error) {

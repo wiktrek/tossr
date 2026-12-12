@@ -194,6 +194,15 @@ var migrations = []string{
 		last_ip      TEXT NOT NULL DEFAULT ''
 	);
 	CREATE INDEX app_passwords_user ON app_passwords(user_id);`,
+	// 9: privacy options for uploads from other people (and your own)
+	`ALTER TABLE drops ADD COLUMN strip_metadata INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE drops ADD COLUMN random_names INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE drops ADD COLUMN hide_ip INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE shares ADD COLUMN strip_metadata INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE shares ADD COLUMN random_names INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE shares ADD COLUMN hide_ip INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE uploads ADD COLUMN strip_metadata INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN strip_metadata INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func migrate(db *sql.DB) error {

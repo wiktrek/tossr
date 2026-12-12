@@ -23,16 +23,17 @@ type Share struct {
 	CreatedAt    int64  `json:"created_at"`
 	TargetName   string `json:"target_name"`
 	AllowUpload  bool   `json:"allow_upload"`
+	privacy             // for uploads through the link
 }
 
 const shareCols = `s.id, s.token, s.user_id, COALESCE(s.file_id,''), COALESCE(s.folder_id,''), s.password_hash, s.expires_at,
 	s.max_downloads, s.downloads, s.created_at, COALESCE((SELECT name FROM files WHERE id=s.file_id),(SELECT name FROM folders WHERE id=s.folder_id),''),
-	s.allow_upload`
+	s.allow_upload, s.strip_metadata, s.random_names, s.hide_ip`
 
 func scanShare(sc interface{ Scan(...any) error }) (*Share, error) {
 	s := &Share{}
 	err := sc.Scan(&s.ID, &s.Token, &s.UserID, &s.FileID, &s.FolderID, &s.PasswordHash, &s.ExpiresAt, &s.MaxDownloads, &s.Downloads, &s.CreatedAt, &s.TargetName,
-		&s.AllowUpload)
+		&s.AllowUpload, &s.StripMetadata, &s.RandomNames, &s.HideIP)
 	s.HasPassword = s.PasswordHash != ""
 	return s, err
 }
@@ -72,6 +73,7 @@ func (a *App) handleCreateShare(w http.ResponseWriter, r *http.Request, u *User)
 		ExpiresAt    int64  `json:"expires_at"`
 		MaxDownloads int64  `json:"max_downloads"`
 		AllowUpload  bool   `json:"allow_upload"`
+		privacy
 	}
 	if err := requirePerm(u, "share"); err != nil {
 		return err
@@ -99,6 +101,8 @@ func (a *App) handleCreateShare(w http.ResponseWriter, r *http.Request, u *User)
 		if err := requirePerm(u, "share_upload"); err != nil {
 			return err
 		}
+	} else {
+		body.privacy = privacy{}
 	}
 	if d := u.MaxShareDays; d > 0 && !u.IsAdmin {
 		limit := now() + int64(d)*24*3600
@@ -114,9 +118,10 @@ func (a *App) handleCreateShare(w http.ResponseWriter, r *http.Request, u *User)
 		}
 	}
 	id, token := newID(), randString(12)
-	if _, err := a.db.Exec(`INSERT INTO shares(id, token, user_id, file_id, folder_id, password_hash, expires_at, max_downloads, allow_upload, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`, id, token, u.ID, nullable(body.FileID), nullable(body.FolderID), pw, body.ExpiresAt, body.MaxDownloads,
-		body.AllowUpload, now()); err != nil {
+	if _, err := a.db.Exec(`INSERT INTO shares(id, token, user_id, file_id, folder_id, password_hash, expires_at, max_downloads, allow_upload,
+		strip_metadata, random_names, hide_ip, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, token, u.ID, nullable(body.FileID), nullable(body.FolderID), pw, body.ExpiresAt, body.MaxDownloads,
+		body.AllowUpload, body.StripMetadata, body.RandomNames, body.HideIP, now()); err != nil {
 		return err
 	}
 	s, err := scanShare(a.db.QueryRow(`SELECT `+shareCols+` FROM shares s WHERE s.id=?`, id))
@@ -210,6 +215,7 @@ func (a *App) handlePublicShare(w http.ResponseWriter, r *http.Request) error {
 	if s.AllowUpload {
 		st := a.settings()
 		resp["chunk_size"], resp["parallel_uploads"], resp["max_file_size"] = st.ChunkSize, st.ParallelUploads, st.MaxFileSize
+		resp["privacy"] = s.privacy
 	}
 	return writeJSON(w, 200, resp)
 }
@@ -260,7 +266,7 @@ func (a *App) handlePublicShareUpload(w http.ResponseWriter, r *http.Request) er
 				return err
 			}
 		}
-		slot, err := a.createUploadSlot(tx, s.UserID, folder, "", "", sanitizeName(f.Name), f.Size)
+		slot, err := a.createUploadSlot(tx, s.UserID, folder, "", "", sanitizeName(f.Name), f.Size, s.privacy)
 		if err != nil {
 			return err
 		}
@@ -269,8 +275,11 @@ func (a *App) handlePublicShareUpload(w http.ResponseWriter, r *http.Request) er
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	a.logEvent(r, Event{Owner: s.UserID, Kind: "share_upload", Target: s.TargetName,
-		Detail: map[string]any{"files": len(body.Files), "size": total, "agent": describeAgent(r.UserAgent())}})
+	detail := map[string]any{"files": len(body.Files), "size": total}
+	if !s.HideIP {
+		detail["agent"] = describeAgent(r.UserAgent())
+	}
+	a.logEvent(r, Event{Owner: s.UserID, Kind: "share_upload", Target: s.TargetName, NoIP: s.HideIP, Detail: detail})
 	return writeJSON(w, 200, map[string]any{"uploads": slots, "chunk_size": a.settings().ChunkSize})
 }
 

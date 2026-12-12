@@ -149,6 +149,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/admin/settings", a.admin(a.handleGetSettings))
 	m.HandleFunc("PUT /api/admin/settings", a.admin(a.handlePutSettings))
 	m.HandleFunc("GET /api/admin/activity", a.admin(a.handleAdminActivity))
+	m.HandleFunc("GET /api/admin/security", a.admin(a.handleSecurity))
 	m.HandleFunc("GET /api/admin/roles", a.admin(a.handleListRoles))
 	m.HandleFunc("POST /api/admin/roles", a.admin(a.handleCreateRole))
 	m.HandleFunc("PUT /api/admin/roles/{id}", a.admin(a.handleUpdateRole))

@@ -1,36 +1,45 @@
+# Start with: docker compose up -d
+# Then open http://localhost:8080 (or https://your-domain) and create the admin account.
 services:
   tossr:
     build: .
-    image: tossr:latest
-    container_name: tossr
     restart: unless-stopped
     ports:
       - "8080:8080"
+      # With TOSSR_DOMAIN, replace the line above with these two:
+      # - "80:80"
+      # - "443:443"
     volumes:
       - tossr-data:/data
-      # Files on a NAS: uncomment one of the nas-* volumes below, then:
-      # - nas-files:/storage
     environment:
-      # TOSSR_STORAGE: /storage
-      TOSSR_TRUST_PROXY: "false"       # "true" behind Caddy / nginx / Traefik / Cloudflare Tunnel
-      # Keep the encryption key OUT of the data volume for real at-rest protection
-      # (generate with: openssl rand -base64 32). Without it, a key is generated in /data/master.key.
-      # TOSSR_ENCRYPTION_KEY: ${TOSSR_ENCRYPTION_KEY}
+      # Public server: your domain name. tossr gets an HTTPS certificate by itself.
+      # The domain must point to this machine and ports 80 and 443 must be open.
+      # TOSSR_DOMAIN: files.example.com
+
+      # Recommended: keep the encryption key outside the data volume.
+      # Create one with: docker compose run --rm tossr key
+      # TOSSR_ENCRYPTION_KEY: paste-the-key-here
+
+      # Behind your own reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel):
+      # TOSSR_TRUST_PROXY: "true"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
 volumes:
   tossr-data:
-  # nas-files:                      # NFS
-  #   driver: local
-  #   driver_opts:
-  #     type: nfs
-  #     o: addr=192.168.1.10,nfsvers=4.1,rw,hard
-  #     device: ":/volume1/tossr"
-  # nas-files:                      # SMB / CIFS
-  #   driver: local
-  #   driver_opts:
-  #     type: cifs
-  #     o: addr=192.168.1.10,username=tossr,password=${NAS_PASSWORD},uid=65532,gid=65532,file_mode=0640,dir_mode=0750
-  #     device: "//192.168.1.10/tossr"
+
+# Files on a NAS: mount the share as a volume and point TOSSR_STORAGE at it.
+#   volumes:            (under the tossr service)
+#     - nas-files:/storage
+#   environment:
+#     TOSSR_STORAGE: /storage
+# and at the bottom:
+#   nas-files:
+#     driver: local
+#     driver_opts:
+#       type: nfs                          # or: cifs
+#       o: addr=192.168.1.10,nfsvers=4.1,rw,hard
+#       device: ":/volume1/tossr"
+# For SMB use o: addr=...,username=...,password=...,uid=65532,gid=65532
+# and device: "//192.168.1.10/tossr".
