@@ -1,23 +1,14 @@
 # tossr
 
-Self-hosted file storage. Keep your files in one place, share them with links, and let other people send you files without an account.
+Self-hosted file storage. Keep your files in one place, share them with links, and let people send you files without an account.
 
-## Features
+- **Files**: folders, previews, thumbnails, search, zip download.
+- **Drops**: public upload pages (`/d/name`) with size, type, count and date limits, plus optional webhooks (ntfy, Discord, Slack, Gotify, JSON).
+- **Share links**: password, expiry, download limit, QR code. Folder links can also accept uploads.
+- **WebDAV**, **roles and quotas**, **two-factor sign-in**, **activity log**.
+- **Encrypted at rest** (AES-256-GCM). It runs as a single binary with SQLite and needs no other services.
 
-- **Files**: folders, drag and drop, previews, image thumbnails, search, zip download.
-- **Drops**: public upload pages (`/d/name`) with limits on size, file types, number of uploads and a closing date. Optional webhook when someone sends files (ntfy, Discord, Slack, Gotify or JSON).
-- **Share links**: for files or folders, with optional password, expiry, download limit and QR code. Folder links can also accept uploads.
-- **WebDAV**: mount your files as a network drive at `/dav/`.
-- **Users and roles**: quotas, two-factor sign-in, and roles that control who can upload, delete, share and so on.
-- **Privacy options**: remove location and camera details from photos, replace file names with random ones, and don't record senders' IP addresses.
-- **Activity log**: sign-ins, downloads, uploads and deletions.
-- **Encrypted**: every file is stored encrypted (AES-256-GCM).
-
-It's a single binary with SQLite. No external services needed.
-
-## Quick start
-
-### On your own computer or home network
+## Run it
 
 ```sh
 docker compose up -d
@@ -25,133 +16,132 @@ docker compose up -d
 
 Open http://localhost:8080 and create the admin account.
 
-### On a public server
+**On a public server:** point a domain at it, open ports 80 and 443, then in `docker-compose.yml`:
 
-You need a domain name pointing to the server, with ports 80 and 443 open. In `docker-compose.yml`:
+1. Set `TOSSR_DOMAIN` to your domain.
+2. Change the port mapping `8080:8080` to `80:80` and `443:443`.
+3. Run `docker compose run --rm tossr key`, paste the output into `TOSSR_ENCRYPTION_KEY`, and keep a copy somewhere safe.
 
-1. Uncomment `TOSSR_DOMAIN` and set your domain.
-2. Swap the `8080:8080` port for `80:80` and `443:443`.
-3. Run `docker compose run --rm tossr key` and paste the result into `TOSSR_ENCRYPTION_KEY`. Save a copy of it somewhere safe.
+tossr gets and renews its HTTPS certificate automatically.
 
-Then `docker compose up -d` and open `https://your-domain`. tossr gets and renews its HTTPS certificate by itself.
-
-### Without Docker
+**Without Docker** (needs Go 1.27+ and Node 22+):
 
 ```sh
-make build                              # needs Go 1.27+
-./tossr                                 # local: http://localhost:8080
+make build                              # builds the web UI, then the binary
+./tossr                                 # http://localhost:8080
 TOSSR_DOMAIN=files.example.com ./tossr  # public server with automatic HTTPS
 ```
 
-To use ports 80 and 443 without running as root, run `sudo setcap cap_net_bind_service=+ep ./tossr` once after building.
-
-For a permanent install there's a systemd unit in [`contrib/tossr.service`](contrib/tossr.service). If you already run a reverse proxy, see [`contrib/Caddyfile`](contrib/Caddyfile) and set `TOSSR_TRUST_PROXY=true`.
+There is a systemd unit in [`contrib/tossr.service`](contrib/tossr.service). If you already run a reverse proxy, use [`contrib/Caddyfile`](contrib/Caddyfile) and set `TOSSR_TRUST_PROXY=true`.
 
 ## Configuration
 
-Set these as environment variables. Most can be changed later in **Administration → Server settings**.
+Environment variables. Most of these can also be changed later under **Administration → Server settings**.
 
-| Variable | Default | What it does |
+| Variable | Default | |
 |---|---|---|
-| `TOSSR_DOMAIN` | | Your domain; turns on automatic HTTPS (ports 80 and 443) |
-| `TOSSR_ADDR` | `:8080` | Address to listen on (`:443` with `TOSSR_DOMAIN`) |
-| `TOSSR_DATA` | `./data` | Database and keys (keep on a local disk) |
-| `TOSSR_STORAGE` | same as `TOSSR_DATA` | Where file contents go, for example a NAS |
-| `TOSSR_ENCRYPTION_KEY` | generated | Encryption key; create one with `tossr key` |
-| `TOSSR_ENCRYPTION_KEY_FILE` | | Read the key from a file instead (Docker secrets) |
+| `TOSSR_DOMAIN` | | Domain for automatic HTTPS |
+| `TOSSR_ADDR` | `:8080` | Listen address |
+| `TOSSR_DATA` | `./data` | Database and keys (local disk) |
+| `TOSSR_STORAGE` | `TOSSR_DATA` | Where file contents go, e.g. a NAS mount |
+| `TOSSR_BACKUP_DIR` | `TOSSR_DATA/backups` | Where automatic backups are saved; ideally another disk |
+| `TOSSR_ENCRYPTION_KEY` / `_FILE` | generated | Encryption key (`tossr key` makes one) |
 | `TOSSR_BASE_URL` | browser address | Public URL used in links |
-| `TOSSR_TRUST_PROXY` | `false` | Set to `true` behind a reverse proxy |
-| `TOSSR_TLS_CERT`, `TOSSR_TLS_KEY` | | Serve HTTPS with your own certificate |
+| `TOSSR_TRUST_PROXY` | `false` | `true` only behind a reverse proxy |
+| `TOSSR_TLS_CERT`, `TOSSR_TLS_KEY` | | Use your own certificate |
 | `TOSSR_SECURE_COOKIE` | `false` | Force secure cookies |
-| `TOSSR_SIGNUP` | `false` | Allow anyone to create an account |
-| `TOSSR_DEFAULT_QUOTA` | `0` | Storage limit for new users, e.g. `20GB` (`0` = none) |
+| `TOSSR_SIGNUP` | `false` | Let anyone create an account |
+| `TOSSR_DEFAULT_QUOTA` | `0` | Storage limit for new users, e.g. `20GB` |
 | `TOSSR_MAX_FILE_SIZE` | `0` | Largest allowed file (`0` = no limit) |
 | `TOSSR_CHUNK_SIZE` | `8MB` | Upload chunk size; keep it below your proxy's limit |
+| `TOSSR_APP_NAME` | `tossr` | Name shown in the interface, page titles, 2FA apps and notifications |
+| `TOSSR_WEBHOOK_ALLOW_PRIVATE` | `false` | Let drop webhooks reach this machine and the local network (e.g. a LAN ntfy) |
 
-### The encryption key
+> **Back up the encryption key.** Without it your files can't be decrypted. If you don't set one, tossr creates `data/master.key`. It's safer to pass the key through the environment so it isn't stored next to the data.
 
-If you don't set `TOSSR_ENCRYPTION_KEY`, a key is created in `data/master.key`. **Back it up.** Without it your files can't be decrypted, and there's no way to recover them. For better security, create a key with `tossr key` and pass it through the environment, so it isn't stored next to the data it protects.
-
-### Files on a NAS
-
-Mount the share on the host and point `TOSSR_STORAGE` at it. The database stays in `TOSSR_DATA` on local disk.
-
-```sh
-TOSSR_DATA=/var/lib/tossr TOSSR_STORAGE=/mnt/nas/tossr ./tossr
-```
-
-If the share isn't mounted, tossr won't start, and if it disappears while running, uploads and downloads pause until it's back. [`docker-compose.yml`](docker-compose.yml) has NFS and SMB examples.
-
-## Privacy
-
-When you create a drop, or a share link that accepts uploads, open **Privacy** to:
-
-- **Remove location and camera details from photos.** GPS position, phone model, owner name and similar data are removed from JPEG, PNG and WebP images. The picture itself isn't changed.
-- **Replace file names with random ones**, so names like `IMG_John_Smith_passport.jpg` don't reveal anything.
-- **Not record senders' IP addresses or devices.**
-
-You can also clean the photos you upload yourself under **Settings → Privacy**.
-
-> **Limits:** only JPEG, PNG and WebP photos are cleaned. PDFs, Office documents, videos and iPhone HEIC photos are stored as they are and can still contain names, locations or other details. Uploads over WebDAV are never changed.
-
-## Security
-
-tossr checks its own setup. Admins can see the results under **Administration → Security**, and the most important ones are printed when it starts. Things to get right:
-
-- **Use HTTPS** when tossr is reachable from the internet. Without it, passwords and files can be read on the way. `TOSSR_DOMAIN` sets it up for you.
-- **Keep the encryption key separate from the data** and back it up (see above).
-- **Turn on two-factor sign-in** for admin accounts (**Settings → Two-factor sign-in**).
-- **Only set `TOSSR_TRUST_PROXY=true` behind a proxy**, and don't expose tossr's own port. Otherwise people can fake their address and get around sign-in limits.
-- **Limit public uploads.** A drop or upload link without a password, size limit or closing date lets anyone fill your disk.
-- **Public sign-up** (`TOSSR_SIGNUP`) lets strangers create accounts. Set a default quota if you turn it on.
-
-Files are encrypted on disk, but file names, sizes and account details in the database are not. Use disk encryption if that matters to you.
-
-## WebDAV
-
-1. Go to **Settings → WebDAV** and create an app password.
-2. Connect to `https://your-server/dav/` with your username and that password.
-
-This works with Finder (Go → Connect to Server), Windows Explorer (Map network drive, HTTPS only), Linux file managers (`davs://your-server/dav/`), rclone and most phone file managers.
-
-## Command line
-
-```sh
-tossr user list
-tossr user add alice [--admin]   # prints a temporary password
-tossr user passwd alice          # reset a password
-tossr user admin alice on|off
-tossr user role alice Guest
-tossr user 2fa-off alice         # turn off two-factor sign-in
-tossr user enable|disable alice
-```
-
-In Docker, prefix commands with `docker compose exec tossr /tossr`.
-
-`tossr key` prints a new encryption key.
+**NAS:** mount the share and point `TOSSR_STORAGE` at it. If the share goes away, uploads pause until it's back. [`docker-compose.yml`](docker-compose.yml) has NFS and SMB examples.
 
 ## Backups
 
-Both commands are safe while tossr is running:
+Under **Administration → Backups** you can:
+
+- turn on automatic backups (daily or weekly, at a chosen hour), with either the database only or the database and all files. The oldest are deleted once there are more than you want to keep,
+- start a backup right away, then download or delete saved backups,
+- download a fresh backup straight to your computer without keeping a copy on the server.
+
+Backups are saved in `TOSSR_BACKUP_DIR`. By default that is inside the data folder, so a disk failure would also take the backups. Point it at another disk or a NAS, or download backups regularly. The encryption key is never included in a backup (see above). A failed backup shows up under **Administration → Security**.
+
+## Uploads from other people
+
+Drops and folder links that accept uploads have a **Privacy** section where you can:
+
+- remove location and camera details from JPEG, PNG and WebP photos,
+- replace file names with random ones,
+- skip recording the sender's IP address and device.
+
+Other formats (PDF, Office, video, HEIC) are stored unchanged. Uploads over WebDAV are never modified.
+
+Give public upload pages a password, size limit or closing date. Without one, anyone who has the link can fill your disk.
+
+## Security checklist
+
+tossr checks its own setup under **Administration → Security**.
+
+- Use HTTPS when it's reachable from the internet (`TOSSR_DOMAIN` handles this).
+- Turn on two-factor sign-in for admins.
+- Set `TOSSR_TRUST_PROXY=true` only when tossr runs behind a proxy, and don't expose its port directly.
+- If you enable sign-up, set a default quota.
+- Drop webhooks can't reach `localhost`, private networks or cloud metadata addresses unless you set `TOSSR_WEBHOOK_ALLOW_PRIVATE=true`.
+- Behind a proxy, tossr takes the visitor's address from the last `X-Forwarded-For` entry, the one your proxy adds. Earlier entries can be forged.
+
+File contents are encrypted on disk, but names, sizes and account details in the database are not.
+
+## WebDAV
+
+Create an app password under **Settings → WebDAV**, then connect to `https://your-server/dav/` with your username and that password. This works with Finder, Windows Explorer (HTTPS only), Linux file managers (`davs://`), rclone and most phone file managers.
+
+## Command line
+
+In Docker, prefix each command with `docker compose exec tossr /tossr`.
 
 ```sh
-tossr backup backup.db           # database only
-tossr backup --full backup.tar   # database and all files
+tossr user list | add NAME [--admin] | passwd NAME | admin NAME on|off
+tossr user role NAME ROLE | 2fa-off NAME | enable|disable NAME
+tossr key                          # new encryption key
+tossr backup backup.db             # database only (safe while running)
+tossr backup --full backup.tar     # database and files; the key is NOT included
+tossr verify [--quick]             # check that stored files are intact
 ```
 
-The encryption key is **not** included, so back it up separately.
-
-To check that all stored files are intact:
+Restoring a backup (stop tossr first). Backups made from the admin page have the same format.
 
 ```sh
-tossr verify          # full check
-tossr verify --quick  # only checks that files exist
-```
-
-To restore a full backup:
-
-```sh
-tar xf backup.tar -C /srv/tossr   # creates data/ and storage/
-cp master.key /srv/tossr/data/    # skip if you use TOSSR_ENCRYPTION_KEY
+rm -f data/tossr.db-wal data/tossr.db-shm && cp backup.db data/tossr.db   # database only
+tar xf backup.tar -C /srv/tossr                  # creates data/ and storage/
+cp master.key /srv/tossr/data/                   # skip if you use TOSSR_ENCRYPTION_KEY
 TOSSR_DATA=/srv/tossr/data TOSSR_STORAGE=/srv/tossr/storage tossr
+```
+
+## Developing
+
+```
+cmd/tossr/            entry point
+internal/server/      HTTP API, WebDAV, background jobs and the command line
+internal/database/    SQLite schema and migrations
+internal/encryption/  encryption at rest (AES-256-GCM in 64 KiB segments)
+internal/imaging/     photo metadata removal, EXIF orientation
+internal/webhook/     drop notifications (ntfy, Discord, Slack, Gotify, JSON)
+internal/totp/        two-factor codes
+internal/size/        "1.5 GB" parsing and formatting
+internal/sysinfo/     disk space and filesystem type
+web/                  the React UI, embedded into the binary
+```
+
+`make test` runs the Go tests and type-checks the UI.
+
+The UI in [`web/`](web/) is React + TypeScript, built with Vite, and uses shadcn/ui components. `make build` embeds the result into the binary.
+
+```sh
+./tossr &          # API on :8080
+make web-dev       # UI with hot reload on :5173, proxying /api to :8080
 ```

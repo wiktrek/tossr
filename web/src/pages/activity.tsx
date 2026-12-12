@@ -1,0 +1,146 @@
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { Empty, useTitle } from '@/components/common';
+import { api } from '@/lib/api';
+import { fmtDate, fmtSize, plural, timeAgo } from '@/lib/format';
+import { keys } from '@/lib/query';
+import { useAppState } from '@/lib/store';
+import type { ActivityEvent } from '@/lib/types';
+import { cn } from '@/lib/utils';
+
+// one line describing an event; the account it concerns is shown separately in the admin view
+export function eventText(e: ActivityEvent): string {
+  const d = e.detail || {};
+  const t = e.target;
+  const via = d.via ? ` over ${d.via}` : '';
+  switch (e.kind) {
+    case 'login': return d.agent ? `Signed in (${d.agent})` : 'Signed in';
+    case 'login_failed': return d.reason === 'disabled' ? 'Sign-in refused: account disabled'
+      : d.reason === 'totp' ? 'Failed sign-in: wrong two-factor code' : 'Failed sign-in: wrong password';
+    case 'signup': return 'Created an account';
+    case 'password_changed': return 'Changed password';
+    case 'session_revoked': return 'Signed out a device';
+    case 'user_created': return `Created user ${t}`;
+    case 'user_updated': return `Changed ${t}${d.changed?.length ? ': ' + d.changed.join(', ').replaceAll('_', ' ') : ''}`;
+    case 'user_deleted': return `Deleted user ${t} and ${plural(d.files || 0, 'file')}`;
+    case 'password_reset': return `Reset the password of ${t}`;
+    case 'sessions_revoked': return `Signed out ${e.owner || 'a user'} on ${plural(d.count || 0, 'device')}`;
+    case 'settings_updated': return 'Changed server settings';
+    case 'backup_settings_updated': return d.schedule === 'off' ? 'Turned off automatic backups' : `Set backups to run ${d.schedule === 'weekly' ? 'every week' : 'every day'}`;
+    case 'backup_created': return `${d.auto ? 'Scheduled backup' : 'Backup'} saved: ${t} (${fmtSize(d.size || 0)})`;
+    case 'backup_failed': return `${d.auto ? 'Scheduled backup' : 'Backup'} failed: ${d.error || 'unknown error'}`;
+    case 'backup_downloaded': return `Downloaded backup ${t}`;
+    case 'backup_deleted': return `Deleted backup ${t}`;
+    case 'role_created': return `Created role ${t}`;
+    case 'role_updated': return `Changed role ${t}`;
+    case 'role_deleted': return `Deleted role ${t}`;
+    case 'share_created': return `Created a share link for ${t}${d.log_downloads === false ? ' (downloads not logged)' : ''}`;
+    case 'share_deleted': return `Removed the share link for ${t}`;
+    case 'share_download': return `${t} downloaded through the link to ${d.link || t}${d.agent ? ` (${d.agent})` : ''}`;
+    case 'share_upload': return `${plural(d.files || 0, 'file')} (${fmtSize(d.size || 0)}) uploaded through the link to ${t}`;
+    case 'drop_created': return `Created drop ${t}`;
+    case 'drop_deleted': return `Deleted drop ${t}`;
+    case 'drop_upload': return `${d.from || 'Someone'} sent ${plural(d.files || 0, 'file')} (${fmtSize(d.size || 0)}) to ${t}`;
+    case 'webhook_failed': return `Webhook for ${t} failed: ${d.error || 'no response'}`;
+    case 'upload': return d.files === 1 && d.name
+      ? `Uploaded ${d.name} (${fmtSize(d.size || 0)}) to ${d.to || t}`
+      : `Uploaded ${plural(d.files || 0, 'file')} (${fmtSize(d.size || 0)}) to ${d.to || t}`;
+    case 'file_uploaded': return `Uploaded ${t} (${fmtSize(d.size || 0)})${via}`;
+    case 'file_downloaded': return `Downloaded ${t}${d.size != null ? ` (${fmtSize(d.size)})` : ''}${via}`;
+    case 'folder_downloaded': return `Downloaded folder ${t} as a zip (${plural(d.files || 0, 'file')})`;
+    case 'file_cleaned': return `Removed location and camera details from ${t}`;
+    case 'selection_downloaded': return `Downloaded ${plural(d.items || 0, 'selected item')} as a zip (${plural(d.files || 0, 'file')})`;
+    case 'folder_created': return `Created folder ${t}${via}`;
+    case 'file_renamed': case 'folder_renamed': return `Renamed ${d.from_name || 'an item'} to ${t}${via}`;
+    case 'file_moved': case 'folder_moved': return `Moved ${d.from_name ? `${d.from_name} (now ${t})` : t} to ${d.to || 'another folder'}${via}`;
+    case 'file_deleted': return `Deleted ${t}${d.via ? ` over ${d.via}` : ''}`;
+    case 'folder_deleted': return `Deleted folder ${t} with ${plural(d.files || 0, 'file')}${d.via ? ` over ${d.via}` : ''}`;
+    case 'totp_enabled': return 'Turned on two-factor sign-in';
+    case 'totp_disabled': return 'Turned off two-factor sign-in';
+    case 'totp_reset': return `Turned off two-factor sign-in for ${t}`;
+    case 'recovery_code_used': return `Signed in with a recovery code (${plural(d.left ?? 0, 'code')} left)`;
+    case 'webdav_login_failed': return `Failed WebDAV sign-in${d.agent ? ` (${d.agent})` : ''}`;
+    case 'app_password_created': return `Created WebDAV password “${t}”`;
+    case 'app_password_deleted': return `Removed WebDAV password “${t}”`;
+    default: return `${e.kind.replaceAll('_', ' ')}${t ? ': ' + t : ''}`;
+  }
+}
+
+const FILTERS: [string, string][] = [
+  ['', 'Everything'],
+  ['file_down,folder_down,share_down,selection_down', 'Downloads'],
+  ['upload,file_upl,share_upl,drop_upl', 'Uploads'],
+  ['upload,file_,folder_,selection_', 'Files and folders'],
+  ['login', 'Sign-ins'],
+  ['share', 'Share links'],
+  ['drop', 'Drops'],
+  ['user', 'User changes'],
+];
+const PAGE = 50;
+
+// activity table with a kind filter and "load older"; admins also see who and which account
+export function ActivityView({ endpoint, admin = false }: { endpoint: string; admin?: boolean }) {
+  const { activityKeep } = useAppState();
+  const [kind, setKind] = useState('');
+  const q = useInfiniteQuery({
+    queryKey: keys.activity(endpoint, kind),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => {
+      const p = new URLSearchParams({ limit: String(PAGE) });
+      if (pageParam) p.set('before', String(pageParam));
+      if (kind) p.set('kind', kind);
+      return api<ActivityEvent[]>('GET', `${endpoint}${endpoint.includes('?') ? '&' : '?'}${p}`);
+    },
+    getNextPageParam: (last) => (last.length < PAGE ? undefined : last[last.length - 1].id),
+  });
+  const events = q.data?.pages.flat() ?? [];
+  const who = (e: ActivityEvent) => e.actor || (e.actor_id ? 'deleted user' : 'visitor');
+  return (
+    <div className="stack">
+      <div className="row">
+        <select className="input" style={{ width: 'auto' }} value={kind} onChange={(e) => setKind(e.target.value)}>
+          {FILTERS.filter(([k]) => admin || k !== 'user').map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <span className="grow" />
+        <span className="small faint">{`Kept for ${plural(activityKeep.n, activityKeep.unit)}`}</span>
+      </div>
+      <div className="card">
+        <table className="table">
+          <thead>
+            <tr>
+              <th className="num">When</th>
+              {admin ? <th className="hide-sm">By</th> : null}
+              <th>What</th>
+              {admin ? <th className="hide-sm">Account</th> : null}
+              <th className="hide-sm">Address</th>
+            </tr>
+          </thead>
+          <tbody>
+            {events.map((e) => (
+              <tr key={e.id} className={cn(e.kind.endsWith('_failed') && 'warn-row')}>
+                <td className="num" title={fmtDate(e.at)}>{timeAgo(e.at)}</td>
+                {admin ? <td className="hide-sm">{who(e)}</td> : null}
+                <td className="what">{eventText(e)}</td>
+                {admin ? <td className="hide-sm muted">{e.owner && e.owner !== e.actor ? e.owner : ''}</td> : null}
+                <td className="hide-sm mono faint">{e.ip}</td>
+              </tr>
+            ))}
+            {q.isError ? <tr><td colSpan={5}><Empty><p>{q.error.message}</p></Empty></td></tr> : null}
+            {q.isSuccess && !events.length ? <tr><td colSpan={5}><Empty><p>Nothing recorded yet.</p></Empty></td></tr> : null}
+          </tbody>
+        </table>
+      </div>
+      {q.hasNextPage ? <div><button className="btn" type="button" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>Load older</button></div> : null}
+    </div>
+  );
+}
+
+export function ActivityPage() {
+  useTitle('Activity');
+  return (
+    <>
+      <div className="page-head"><h1>Activity</h1></div>
+      <ActivityView endpoint="/api/activity" />
+    </>
+  );
+}

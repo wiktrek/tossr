@@ -5,3 +5,5 @@ tossr
 *.md
 docker-compose*.yml
 Dockerfile*
+web/node_modules
+web/dist

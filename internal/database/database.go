@@ -1,0 +1,235 @@
+// Package database opens the SQLite database and keeps its schema up to date.
+package database
+
+import (
+	"database/sql"
+	"fmt"
+	"net/url"
+
+	_ "modernc.org/sqlite"
+)
+
+const schema = `
+CREATE TABLE IF NOT EXISTS users (
+	id            TEXT PRIMARY KEY,
+	username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	password_hash TEXT NOT NULL,
+	is_admin      INTEGER NOT NULL DEFAULT 0,
+	quota_bytes   INTEGER NOT NULL DEFAULT 0,
+	created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+	token_hash TEXT PRIMARY KEY,
+	user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	expires_at INTEGER NOT NULL,
+	created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS folders (
+	id         TEXT PRIMARY KEY,
+	user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	parent_id  TEXT REFERENCES folders(id) ON DELETE CASCADE,
+	name       TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS folders_parent ON folders(user_id, parent_id);
+
+CREATE TABLE IF NOT EXISTS drops (
+	id              TEXT PRIMARY KEY,
+	user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	slug            TEXT NOT NULL UNIQUE,
+	title           TEXT NOT NULL,
+	description     TEXT NOT NULL DEFAULT '',
+	folder_id       TEXT REFERENCES folders(id) ON DELETE SET NULL,
+	password_hash   TEXT NOT NULL DEFAULT '',
+	expires_at      INTEGER NOT NULL DEFAULT 0,
+	max_file_size   INTEGER NOT NULL DEFAULT 0,
+	max_files       INTEGER NOT NULL DEFAULT 0,
+	max_submissions INTEGER NOT NULL DEFAULT 0,
+	max_total_size  INTEGER NOT NULL DEFAULT 0,
+	allowed_types   TEXT NOT NULL DEFAULT '',
+	require_name    INTEGER NOT NULL DEFAULT 0,
+	require_email   INTEGER NOT NULL DEFAULT 0,
+	allow_message   INTEGER NOT NULL DEFAULT 1,
+	subfolders      INTEGER NOT NULL DEFAULT 1,
+	active          INTEGER NOT NULL DEFAULT 1,
+	created_at      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS submissions (
+	id         TEXT PRIMARY KEY,
+	drop_id    TEXT NOT NULL REFERENCES drops(id) ON DELETE CASCADE,
+	token_hash TEXT NOT NULL,
+	folder_id  TEXT REFERENCES folders(id) ON DELETE SET NULL,
+	name       TEXT NOT NULL DEFAULT '',
+	email      TEXT NOT NULL DEFAULT '',
+	message    TEXT NOT NULL DEFAULT '',
+	ip         TEXT NOT NULL DEFAULT '',
+	status     TEXT NOT NULL DEFAULT 'pending',
+	file_count INTEGER NOT NULL DEFAULT 0,
+	total_size INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS submissions_drop ON submissions(drop_id);
+
+CREATE TABLE IF NOT EXISTS files (
+	id            TEXT PRIMARY KEY,
+	user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	folder_id     TEXT REFERENCES folders(id) ON DELETE CASCADE,
+	name          TEXT NOT NULL,
+	size          INTEGER NOT NULL,
+	mime          TEXT NOT NULL DEFAULT 'application/octet-stream',
+	drop_id       TEXT REFERENCES drops(id) ON DELETE SET NULL,
+	submission_id TEXT REFERENCES submissions(id) ON DELETE SET NULL,
+	created_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS files_folder ON files(user_id, folder_id);
+CREATE INDEX IF NOT EXISTS files_submission ON files(submission_id);
+
+CREATE TABLE IF NOT EXISTS uploads (
+	id            TEXT PRIMARY KEY,
+	token_hash    TEXT NOT NULL,
+	user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	folder_id     TEXT REFERENCES folders(id) ON DELETE SET NULL,
+	drop_id       TEXT REFERENCES drops(id) ON DELETE CASCADE,
+	submission_id TEXT REFERENCES submissions(id) ON DELETE CASCADE,
+	name          TEXT NOT NULL,
+	size          INTEGER NOT NULL,
+	received      INTEGER NOT NULL DEFAULT 0,
+	created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shares (
+	id            TEXT PRIMARY KEY,
+	token         TEXT NOT NULL UNIQUE,
+	user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	file_id       TEXT REFERENCES files(id) ON DELETE CASCADE,
+	folder_id     TEXT REFERENCES folders(id) ON DELETE CASCADE,
+	password_hash TEXT NOT NULL DEFAULT '',
+	expires_at    INTEGER NOT NULL DEFAULT 0,
+	max_downloads INTEGER NOT NULL DEFAULT 0,
+	downloads     INTEGER NOT NULL DEFAULT 0,
+	created_at    INTEGER NOT NULL
+);
+`
+
+// Open opens (creating if needed) the database at path and applies pending migrations.
+func Open(path string) (*sql.DB, error) {
+	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=synchronous(NORMAL)&_txlock=immediate",
+		url.PathEscape(path))
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(8)
+	if _, err := db.Exec(schema); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	if err := migrate(db); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return db, nil
+}
+
+// migrations are applied in order; PRAGMA user_version records how many ran.
+var migrations = []string{
+	// 1: richer accounts, permissions, server settings, session metadata
+	`ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN can_upload INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE users ADD COLUMN can_drops INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE users ADD COLUMN can_share INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE users ADD COLUMN last_login_at INTEGER NOT NULL DEFAULT 0;
+	CREATE UNIQUE INDEX users_email ON users(email COLLATE NOCASE) WHERE email <> '';
+	ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT '';
+	ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT '';
+	ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+	// 2: activity log
+	`CREATE TABLE events (
+		id       INTEGER PRIMARY KEY AUTOINCREMENT,
+		at       INTEGER NOT NULL,
+		actor_id TEXT NOT NULL DEFAULT '',
+		owner_id TEXT NOT NULL DEFAULT '',
+		kind     TEXT NOT NULL,
+		target   TEXT NOT NULL DEFAULT '',
+		detail   TEXT NOT NULL DEFAULT '',
+		ip       TEXT NOT NULL DEFAULT ''
+	);
+	CREATE INDEX events_owner ON events(owner_id, id);
+	CREATE INDEX events_actor ON events(actor_id, id);
+	CREATE INDEX events_at ON events(at);`,
+	// 3: roles replace per-user permission switches (data is converted by ensureRoles)
+	`CREATE TABLE roles (
+		id             TEXT PRIMARY KEY,
+		name           TEXT NOT NULL UNIQUE COLLATE NOCASE,
+		perms          TEXT NOT NULL DEFAULT '{}',
+		max_share_days INTEGER NOT NULL DEFAULT 0,
+		created_at     INTEGER NOT NULL
+	);
+	ALTER TABLE users ADD COLUMN role_id TEXT REFERENCES roles(id) ON DELETE SET NULL;`,
+	// 4: drop webhooks; notified makes sure each upload is announced once
+	`ALTER TABLE drops ADD COLUMN webhook_url TEXT NOT NULL DEFAULT '';
+	ALTER TABLE drops ADD COLUMN webhook_format TEXT NOT NULL DEFAULT 'auto';
+	ALTER TABLE submissions ADD COLUMN notified INTEGER NOT NULL DEFAULT 0;
+	UPDATE submissions SET notified=1;`,
+	// 5: two-factor sign-in
+	`ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN totp_pending TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN recovery_codes TEXT NOT NULL DEFAULT '';`,
+	// 6: thumbnails (0 = not tried, -1 = none, otherwise the thumbnail's size)
+	`ALTER TABLE files ADD COLUMN thumb INTEGER NOT NULL DEFAULT 0;`,
+	// 7: share links that accept uploads
+	`ALTER TABLE shares ADD COLUMN allow_upload INTEGER NOT NULL DEFAULT 0;`,
+	// 8: app passwords for WebDAV clients
+	`CREATE TABLE app_passwords (
+		id           TEXT PRIMARY KEY,
+		user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name         TEXT NOT NULL,
+		token_hash   TEXT NOT NULL UNIQUE,
+		created_at   INTEGER NOT NULL,
+		last_used_at INTEGER NOT NULL DEFAULT 0,
+		last_ip      TEXT NOT NULL DEFAULT ''
+	);
+	CREATE INDEX app_passwords_user ON app_passwords(user_id);`,
+	// 9: privacy options for uploads from other people (and your own)
+	`ALTER TABLE drops ADD COLUMN strip_metadata INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE drops ADD COLUMN random_names INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE drops ADD COLUMN hide_ip INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE shares ADD COLUMN strip_metadata INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE shares ADD COLUMN random_names INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE shares ADD COLUMN hide_ip INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE uploads ADD COLUMN strip_metadata INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN strip_metadata INTEGER NOT NULL DEFAULT 0;`,
+	// 10: share links can opt out of logging each download
+	`ALTER TABLE shares ADD COLUMN log_downloads INTEGER NOT NULL DEFAULT 1;`,
+}
+
+func migrate(db *sql.DB) error {
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	for i := v; i < len(migrations); i++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
