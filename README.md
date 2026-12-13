@@ -5,7 +5,8 @@ Self-hosted file storage. Keep your files in one place, share them with links, a
 - **Files**: folders, previews, thumbnails, search, zip download.
 - **Drops**: public upload pages (`/d/name`) with size, type, count and date limits, plus optional webhooks (ntfy, Discord, Slack, Gotify, JSON).
 - **Share links**: password, expiry, download limit, QR code. Folder links can also accept uploads.
-- **WebDAV**, **roles and quotas**, **two-factor sign-in**, **single sign-on** (OpenID Connect), **activity log**.
+- **Sign-in**: two-factor codes, single sign-on (OpenID Connect), and one-time codes to sign in on another device.
+- **WebDAV**, **roles and quotas**, **backups**, **activity log**.
 - **Encrypted at rest** (AES-256-GCM). It runs as a single binary with SQLite and needs no other services.
 
 ## Run it
@@ -63,44 +64,17 @@ Environment variables. Most of these can also be changed later under **Administr
 
 **NAS:** mount the share and point `TOSSR_STORAGE` at it. If the share goes away, uploads pause until it's back. [`docker-compose.yml`](docker-compose.yml) has NFS and SMB examples.
 
-## Signing in on another device
-
-To sign in on a TV, a shared computer or a new laptop without typing your password there, open **Settings → Devices → Sign in on another device** where you're already signed in. It shows a code and a QR code. On the other device, choose **Use a code from another device** on the login page and enter the code, or scan the QR code. A code works once, for five minutes, and closing the dialog cancels it. It doesn't ask for a two-factor code, because the device that made it already did.
-
 ## Single sign-on
 
-Under **Administration → Single sign-on** you can add OpenID Connect providers such as Google, Microsoft Entra ID, Authentik, Keycloak or Authelia. Each one becomes a "Continue with …" button on the login page.
+Add providers under **Administration → Single sign-on**. A few things the form can't tell you:
 
-1. Register tossr at the provider as a web application with the redirect address shown for it, `https://your-domain/api/sso/<id>/callback`. Set `TOSSR_BASE_URL` (or the public URL in server settings) so this address is stable.
-2. Enter the issuer URL, client ID and client secret. tossr reads the rest from `<issuer>/.well-known/openid-configuration`. For Microsoft, use your tenant's issuer (`https://login.microsoftonline.com/<tenant-id>/v2.0`), not `common`.
-3. Choose who gets in:
-   - **Create an account on first sign-in** gives new people an account with the default role and quota. Without it, only people who already linked the provider can use it.
-   - **Allowed email domains** limits sign-in to verified addresses in those domains.
-   - **Sign in to the existing account with the same verified email** links accounts automatically. Only use it with providers that verify addresses.
-
-People with an account link a provider under **Settings → Single sign-on**. Accounts created through single sign-on have no password until their owner sets one. You can also turn off password sign-in for everyone except administrators, who keep it in case the provider is down. Two-factor codes set up in tossr are not asked for when signing in with a provider; the provider handles that step.
+- Set `TOSSR_BASE_URL` (or the public URL in server settings), so the redirect address you register at the provider doesn't change.
+- For Microsoft, use your tenant's issuer, `https://login.microsoftonline.com/<tenant-id>/v2.0`, not `common`.
+- Signing in through a provider skips two-factor codes set up in tossr; the provider handles that step.
 
 ## Backups
 
-Under **Administration → Backups** you can:
-
-- turn on automatic backups (daily or weekly, at a chosen hour), with either the database only or the database and all files. The oldest are deleted once there are more than you want to keep,
-- start a backup right away, then download or delete saved backups,
-- download a fresh backup straight to your computer without keeping a copy on the server.
-
-Backups are saved in `TOSSR_BACKUP_DIR`. By default that is inside the data folder, so a disk failure would also take the backups. Point it at another disk or a NAS, or download backups regularly. The encryption key is never included in a backup (see above). A failed backup shows up under **Administration → Security**.
-
-## Uploads from other people
-
-Drops and folder links that accept uploads have a **Privacy** section where you can:
-
-- remove location and camera details from JPEG, PNG and WebP photos,
-- replace file names with random ones,
-- skip recording the sender's IP address and device.
-
-Other formats (PDF, Office, video, HEIC) are stored unchanged. Uploads over WebDAV are never modified.
-
-Give public upload pages a password, size limit or closing date. Without one, anyone who has the link can fill your disk.
+Set them up under **Administration → Backups**. They are saved in `TOSSR_BACKUP_DIR`, which is inside the data folder by default, so a disk failure takes the backups too: point it at another disk or download backups regularly. The encryption key is never included.
 
 ## Security checklist
 
@@ -110,14 +84,11 @@ tossr checks its own setup under **Administration → Security**.
 - Turn on two-factor sign-in for admins.
 - Set `TOSSR_TRUST_PROXY=true` only when tossr runs behind a proxy, and don't expose its port directly.
 - If you enable sign-up, set a default quota.
+- Give public upload pages a password, size limit or closing date; otherwise anyone with the link can fill your disk.
 - Drop webhooks can't reach `localhost`, private networks or cloud metadata addresses unless you set `TOSSR_WEBHOOK_ALLOW_PRIVATE=true`.
 - Behind a proxy, tossr takes the visitor's address from the last `X-Forwarded-For` entry, the one your proxy adds. Earlier entries can be forged.
 
 File contents are encrypted on disk, but names, sizes and account details in the database are not.
-
-## WebDAV
-
-Create an app password under **Settings → WebDAV**, then connect to `https://your-server/dav/` with your username and that password. This works with Finder, Windows Explorer (HTTPS only), Linux file managers (`davs://`), rclone and most phone file managers.
 
 ## Command line
 
@@ -148,6 +119,7 @@ cmd/tossr/            entry point
 internal/server/      HTTP API, WebDAV, background jobs and the command line
 internal/database/    SQLite schema and migrations
 internal/encryption/  encryption at rest (AES-256-GCM in 64 KiB segments)
+internal/oidc/        single sign-on (OpenID Connect)
 internal/imaging/     photo metadata removal, EXIF orientation
 internal/webhook/     drop notifications (ntfy, Discord, Slack, Gotify, JSON)
 internal/totp/        two-factor codes
