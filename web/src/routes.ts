@@ -15,10 +15,10 @@ export const loaders = {
   publicShare: () => import('./pages/public-share'),
 };
 
-export type PageKey = keyof typeof loaders;
-export type RouteKind = 'public' | 'auth' | 'pending' | 'app' | 'admin';
+type PageKey = keyof typeof loaders;
+type RouteKind = 'public' | 'auth' | 'pending' | 'app' | 'admin';
 
-export interface RouteDef {
+interface RouteDef {
   re: RegExp;
   kind: RouteKind;
   page: PageKey;
@@ -26,7 +26,7 @@ export interface RouteDef {
   data?: (m: RegExpMatchArray, qc: QueryClient) => void;
 }
 
-export const routes: RouteDef[] = [
+const routes: RouteDef[] = [
   { re: /^\/d\/([^/]+)\/?$/, kind: 'public', page: 'publicDrop' },
   { re: /^\/s\/([^/]+)\/?$/, kind: 'public', page: 'publicShare' },
   { re: /^\/(login|signup|setup)$/, kind: 'auth', page: 'auth' },
@@ -42,7 +42,7 @@ export const routes: RouteDef[] = [
     data: (_m, qc) => { void qc.prefetchQuery(queries.sessions()); if (can('webdav')) void qc.prefetchQuery(queries.appPasswords()); },
   },
   {
-    re: /^\/admin(?:\/(settings|activity|roles|security|backups))?$/, kind: 'admin', page: 'admin',
+    re: /^\/admin(?:\/(settings|sso|activity|roles|security|backups))?$/, kind: 'admin', page: 'admin',
     data: (_m, qc) => { void qc.prefetchQuery(queries.adminUsers()); void qc.prefetchQuery(queries.adminRoles()); void qc.prefetchQuery(queries.adminSecurity()); },
   },
 ];

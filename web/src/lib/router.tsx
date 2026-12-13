@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from 'react';
+import { useEffect, useState, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from 'react';
 
 // Minimal history-API router: the server answers every unknown path with index.html.
 
@@ -10,6 +10,22 @@ export function navigate(path: string, replace = false) {
   if (replace) history.replaceState({}, '', path); else history.pushState({}, '', path);
   window.scrollTo(0, 0);
   notify();
+}
+
+// Reads a one-time query parameter (such as an error after a redirect) and removes it from the address bar.
+export function takeParam(name: string): string {
+  const u = new URL(location.href);
+  const v = u.searchParams.get(name) || '';
+  if (v) { u.searchParams.delete(name); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
+  return v;
+}
+
+// The value of a one-time query parameter when the page opened; it's removed from
+// the address bar after the first render, so a reload doesn't repeat it.
+export function useParamOnce(name: string): string {
+  const [value] = useState(() => new URL(location.href).searchParams.get(name) || '');
+  useEffect(() => { if (value) takeParam(name); }, [name, value]);
+  return value;
 }
 
 export function usePath(): string {

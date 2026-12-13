@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import {
-  Ban, Check as CheckI, Clock, DatabaseBackup, KeyRound, Lock, Monitor, Pencil, Plus, RefreshCw, Search, Settings, Shield, Trash2, User as UserI, Users,
+  Ban, Check as CheckI, Clock, DatabaseBackup, KeyRound, Lock, LogIn, Monitor, Pencil, Plus, RefreshCw, Settings, Shield, Trash2, User as UserI, Users,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, copyText, Empty, fail, Field, RichText, SizeInput, toast, useTitle } from '@/components/common';
+import { Badge, Check, copyText, Empty, fail, Field, Meter, RichText, RowIcon, SearchInput, SizeInput, Stat, STATS, Tag, toast, useTitle } from '@/components/common';
+import { Button, REVEAL } from '@/components/ui/button';
+import { Input, Select } from '@/components/ui/input';
 import { MenuButton, type MenuItem } from '@/components/menu';
 import { confirmDialog, modal, openDialog, Modal } from '@/components/dialogs';
 import { api } from '@/lib/api';
@@ -12,9 +14,11 @@ import { keys, loadStatus, queries, queryClient, refresh } from '@/lib/query';
 import { Link } from '@/lib/router';
 import { baseURL, displayName, getState, setState } from '@/lib/store';
 import type { ActivityUnit, AdminUser, AdminUsersResponse, Perms, Role, RolesResponse, SecurityCheck, ServerSettings, Session, User } from '@/lib/types';
+import { actionsCell, card, clickableRow, grid2, hideSm, notice, numCell, pageHead, pageLoading, table } from '@/lib/styles';
 import { cn } from '@/lib/utils';
 import { ActivityView } from './activity';
 import { BackupsView } from './admin-backups';
+import { SSOView } from './admin-sso';
 import { PERM_INFO, permText, Section, SessionRow } from './settings';
 
 const reloadUsers = () => refresh(keys.adminUsers);
@@ -23,10 +27,10 @@ const roles = () => queryClient.getQueryData<RolesResponse>(keys.adminRoles) ?? 
 
 function RoleSelect({ value, onChange, admin = false, disabled = false }: { value: string; onChange: (v: string) => void; admin?: boolean; disabled?: boolean }) {
   return (
-    <select className="input" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+    <Select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
       {admin ? <option value="@admin">Administrator</option> : null}
       {roles().roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-    </select>
+    </Select>
   );
 }
 
@@ -34,19 +38,19 @@ function RoleSelect({ value, onChange, admin = false, disabled = false }: { valu
 
 function RolesView({ data }: { data: RolesResponse }) {
   return (
-    <div className="stack">
-      <p className="muted">Roles decide what accounts can do. Administrators can do everything and manage the server.</p>
-      <div className="card">
-        <table className="table">
-          <thead><tr><th>Role</th><th className="hide-sm">Allows</th><th className="num">Accounts</th><th /></tr></thead>
+    <div className="flex flex-col gap-3">
+      <p className="text-fg-2">Roles decide what accounts can do. Administrators can do everything and manage the server.</p>
+      <div className={card}>
+        <table className={table}>
+          <thead><tr><th>Role</th><th className={hideSm}>Allows</th><th className={numCell}>Accounts</th><th /></tr></thead>
           <tbody>
             {data.roles.map((r) => (
-              <tr key={r.id} className="clickable" onClick={() => roleEditor(r)}>
-                <td><div className="row"><span className="label">{r.name}</span>{r.id === data.default_role ? <span className="badge tag">default</span> : null}</div></td>
-                <td className="hide-sm small muted">{permText(r.perms)}{r.max_share_days ? `; links up to ${plural(r.max_share_days, 'day')}` : ''}</td>
-                <td className="num">{plural(r.users, 'user')}</td>
-                <td className="actions" onClick={(e) => e.stopPropagation()}>
-                  <MenuButton items={() => [
+              <tr key={r.id} className={clickableRow} onClick={() => roleEditor(r)}>
+                <td><div className="flex items-center gap-2"><span className="truncate">{r.name}</span>{r.id === data.default_role ? <Tag>default</Tag> : null}</div></td>
+                <td className={cn(hideSm, 'text-sm text-fg-2')}>{permText(r.perms)}{r.max_share_days ? `; links up to ${plural(r.max_share_days, 'day')}` : ''}</td>
+                <td className={numCell}>{plural(r.users, 'user')}</td>
+                <td className={actionsCell} onClick={(e) => e.stopPropagation()}>
+                  <MenuButton className={REVEAL} items={() => [
                     { icon: Pencil, label: 'Edit role', action: () => roleEditor(r) },
                     { icon: Plus, label: 'Duplicate', action: () => roleEditor({ ...r, id: '', name: `${r.name} copy` }) },
                     '-',
@@ -86,17 +90,17 @@ function RoleEditor({ role, close }: { role: Partial<Role> | null; close: () => 
         },
       }]}
     >
-      <Field label="Name"><input className="input" value={name} required maxLength={40} placeholder="e.g. Family" onChange={(e) => setName(e.target.value)} /></Field>
-      <div className="grid2" style={{ gap: '18px 24px' }}>
+      <Field label="Name"><Input value={name} required maxLength={40} placeholder="e.g. Family" onChange={(e) => setName(e.target.value)} /></Field>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-[18px] max-sm:grid-cols-1">
         {groups.map((g) => (
-          <div key={g} className="stack" style={{ gap: 6 }}>
-            <div className="section-title">{g}</div>
+          <div key={g} className="flex flex-col gap-1.5">
+            <div className="mt-1 text-md font-semibold text-fg-2">{g}</div>
             {PERM_INFO.filter((p) => p[3] === g).map(([k, label]) => (
               <Check key={k} label={label} checked={!!perms[k]} onChange={(v) => setPerms({ ...perms, [k]: v })} />
             ))}
             {g === 'Sharing' ? (
-              <Field label="Longest link lifetime (days)" style={{ maxWidth: 220, marginTop: 4 }}>
-                <input className="input" type="number" min="0" max="3650" placeholder="No limit" value={days} onChange={(e) => setDays(e.target.value)} />
+              <Field label="Longest link lifetime (days)" className="mt-1 max-w-[220px]">
+                <Input type="number" min="0" max="3650" placeholder="No limit" value={days} onChange={(e) => setDays(e.target.value)} />
               </Field>
             ) : null}
           </div>
@@ -122,14 +126,14 @@ function DeleteRole({ role, close }: { role: Role; close: () => void }) {
     >
       {role.users ? (
         <>
-          <p className="muted">{`${plural(role.users, 'account')} ${role.users === 1 ? 'has' : 'have'} this role.`}</p>
+          <p className="text-fg-2">{`${plural(role.users, 'account')} ${role.users === 1 ? 'has' : 'have'} this role.`}</p>
           <Field label="Move them to">
-            <select className="input" value={moveTo} onChange={(e) => setMoveTo(e.target.value)}>
+            <Select value={moveTo} onChange={(e) => setMoveTo(e.target.value)}>
               {others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-            </select>
+            </Select>
           </Field>
         </>
-      ) : <p className="muted">No accounts use this role.</p>}
+      ) : <p className="text-fg-2">No accounts use this role.</p>}
     </Modal>
   );
 }
@@ -140,16 +144,16 @@ const deleteRoleDialog = (r: Role) => openDialog((close) => <DeleteRole role={r}
 
 function SecurityView({ checks }: { checks: SecurityCheck[] }) {
   if (!checks.length) {
-    return <div className="card"><Empty title="No problems found"><p>tossr checks its setup each time you open this page.</p></Empty></div>;
+    return <div className={card}><Empty title="No problems found"><p>tossr checks its setup each time you open this page.</p></Empty></div>;
   }
   const order = { warn: 0, info: 1 };
   return (
-    <div className="stack" style={{ gap: 10 }}>
+    <div className="flex flex-col gap-2.5">
       {[...checks].sort((a, b) => order[a.level] - order[b.level]).map((c, i) => (
-        <div key={i} className={`card check ${c.level}`}>
-          <div className="row" style={{ alignItems: 'flex-start' }}>
-            <span className="ficon">{c.level === 'warn' ? <Shield /> : <CheckI />}</span>
-            <div className="grow"><div className="title">{c.title}</div><p className="small muted"><RichText text={c.detail} /></p></div>
+        <div key={i} className={cn(card, 'px-4 py-3.5')}>
+          <div className="flex items-start gap-2">
+            {c.level === 'warn' ? <RowIcon icon={Shield} className="text-warn" /> : <RowIcon icon={CheckI} />}
+            <div className="min-w-0 flex-1"><div className="mb-0.5 font-[550]">{c.title}</div><p className="text-sm text-fg-2"><RichText text={c.detail} /></p></div>
           </div>
         </div>
       ))}
@@ -163,7 +167,7 @@ function credentialsDialog(title: string, username: string, password: string) {
   const text = `URL: ${baseURL()}\nUsername: ${username}\nTemporary password: ${password}`;
   modal({
     title,
-    children: <><p className="muted">Shown only once.</p><div className="card pad mono" style={{ whiteSpace: 'pre-wrap', background: 'var(--surface-2)' }}>{text}</div></>,
+    children: <><p className="text-fg-2">Shown only once.</p><div className="rounded-md border bg-surface-2 p-4 font-mono text-sm whitespace-pre-wrap">{text}</div></>,
     actions: [{ label: 'Done' }, { label: 'Copy', primary: true, onClick: () => { void copyText(text, 'Credentials'); return false; } }],
   });
 }
@@ -176,27 +180,27 @@ function UsersView({ data }: { data: AdminUsersResponse }) {
   const where = [st.path, st.network && st.fs ? st.fs.toUpperCase() + ' share' : null].filter(Boolean).join(' · ');
   const q = filter.trim().toLowerCase();
   const list = data.users.filter((u) => !q || [u.username, u.display_name, u.email].some((x) => (x || '').toLowerCase().includes(q)));
-  const stat = (k: string, v: ReactNode) => <div className="stat"><div className="k">{k}</div><div className="v">{v}</div></div>;
+  const stat = (k: string, v: ReactNode) => <Stat label={k}>{v}</Stat>;
   return (
-    <div className="stack" style={{ gap: 16 }}>
+    <div className="flex flex-col gap-4">
       {st.available === false ? (
-        <div className="notice"><b>File storage is unavailable. </b>{`Uploads and downloads are paused until ${st.path} is reachable again. If it is a network share, check that it is mounted.`}</div>
+        <div className={notice}><b>File storage is unavailable. </b>{`Uploads and downloads are paused until ${st.path} is reachable again. If it is a network share, check that it is mounted.`}</div>
       ) : null}
-      <div className="card stats">
+      <div className={cn(card, STATS)}>
         {stat('Active users', <>{active}{active !== data.users.length ? <small>{` of ${data.users.length}`}</small> : null}</>)}
         {stat('Stored', fmtSize(data.total_used))}
         {st.total ? stat('Free on storage', <>{fmtSize(st.free)}<small>{` of ${fmtSize(st.total)}`}</small></>) : null}
-        <div className="stat grow" style={{ minWidth: 200 }}><div className="k">Files stored in</div><div className="mono ellipsis" title={where} style={{ marginTop: 3 }}>{where}</div></div>
+        <div className="min-w-[200px] flex-1"><div className="text-xs text-fg-3">Files stored in</div><div className="mt-[3px] truncate font-mono text-sm" title={where}>{where}</div></div>
       </div>
-      <div className="row">
-        <div className="search" style={{ width: 280 }}><Search /><input className="input" type="search" placeholder="Filter users" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>
+      <div className="flex items-center gap-2">
+        <SearchInput className="w-[280px]" placeholder="Filter users" value={filter} onChange={setFilter} />
       </div>
-      <div className="card">
-        <table className="table">
-          <thead><tr><th>User</th><th className="hide-sm">Role</th><th className="hide-sm">Storage</th><th className="hide-sm">Last login</th><th /></tr></thead>
+      <div className={card}>
+        <table className={table}>
+          <thead><tr><th>User</th><th className={hideSm}>Role</th><th className={hideSm}>Storage</th><th className={hideSm}>Last login</th><th /></tr></thead>
           <tbody>
             {list.map((u) => <UserRow key={u.id} u={u} me={me} settings={data.settings} />)}
-            {!list.length ? <tr><td colSpan={5}><Empty style={{ padding: 24 }}>No users match.</Empty></td></tr> : null}
+            {!list.length ? <tr><td colSpan={5}><Empty className="p-6">No users match.</Empty></td></tr> : null}
           </tbody>
         </table>
       </div>
@@ -207,31 +211,32 @@ function UsersView({ data }: { data: AdminUsersResponse }) {
 function UserRow({ u, me, settings }: { u: AdminUser; me: string; settings: ServerSettings }) {
   const pct = u.quota ? Math.min(100, (u.used / u.quota) * 100) : 0;
   return (
-    <tr className={cn(u.disabled && 'dim')}>
+    <tr className={cn(u.disabled && '[&>td]:opacity-55')}>
       <td>
-        <div className="fname">
-          <div style={{ minWidth: 0 }}>
-            <div className="row wrap" style={{ gap: 6 }}>
-              <span className="label">{displayName(u)}</span>
-              {u.id === me ? <span className="faint small">(you)</span> : null}
-              {u.disabled ? <span className="badge danger">Disabled</span> : null}
-              {u.must_change_password ? <span className="badge warn">Must change password</span> : null}
-              {u.totp_enabled ? <span className="badge tag" title="Two-factor sign-in is on">2FA</span> : null}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="truncate">{displayName(u)}</span>
+              {u.id === me ? <span className="text-sm text-fg-3">(you)</span> : null}
+              {u.disabled ? <Badge tone="danger">Disabled</Badge> : null}
+              {u.must_change_password ? <Badge tone="warn">Must change password</Badge> : null}
+              {u.totp_enabled ? <Tag title="Two-factor sign-in is on">2FA</Tag> : null}
+              {u.has_password === false ? <Tag title="Signs in only with single sign-on">SSO</Tag> : null}
             </div>
-            <div className="small faint ellipsis">{`@${u.username}${u.email ? ' · ' + u.email : ''}`}</div>
+            <div className="truncate text-sm text-fg-3">{`@${u.username}${u.email ? ' · ' + u.email : ''}`}</div>
           </div>
         </div>
       </td>
-      <td className="hide-sm small" title={permText(u.perms, u.is_admin)}>{u.is_admin ? 'Administrator' : u.role || <span className="faint">no role</span>}</td>
-      <td className="hide-sm" style={{ minWidth: 150 }}>
-        <div className="small">{fmtSize(u.used)}<span className="faint">{u.quota ? ` / ${fmtSize(u.quota)}` : ' · unlimited'}</span></div>
-        {u.quota ? <div className={cn('meter', pct > 95 ? 'danger' : pct > 80 && 'warn')} style={{ margin: '4px 0 0' }}><div style={{ width: `${pct}%` }} /></div> : null}
+      <td className={cn(hideSm, 'text-sm')} title={permText(u.perms, u.is_admin)}>{u.is_admin ? 'Administrator' : u.role || <span className="text-fg-3">no role</span>}</td>
+      <td className={cn(hideSm, 'min-w-[150px]')}>
+        <div className="text-sm">{fmtSize(u.used)}<span className="text-fg-3">{u.quota ? ` / ${fmtSize(u.quota)}` : ' · unlimited'}</span></div>
+        {u.quota ? <Meter pct={pct} className="mt-1" /> : null}
       </td>
-      <td className="hide-sm small muted">
+      <td className={cn(hideSm, 'text-sm text-fg-2')}>
         {u.last_login_at ? timeAgo(u.last_login_at) : 'never'}
-        {u.sessions ? <div className="faint">{`${u.sessions} device${u.sessions > 1 ? 's' : ''}`}</div> : null}
+        {u.sessions ? <div className="text-fg-3">{`${u.sessions} device${u.sessions > 1 ? 's' : ''}`}</div> : null}
       </td>
-      <td className="actions"><MenuButton items={() => userMenu(u, me, settings)} /></td>
+      <td className={actionsCell}><MenuButton className={REVEAL} items={() => userMenu(u, me, settings)} /></td>
     </tr>
   );
 }
@@ -253,7 +258,7 @@ function userMenu(u: AdminUser, me: string, settings: ServerSettings): MenuItem[
         } catch (e) { fail(e); }
       },
     },
-    !self && !u.must_change_password && { icon: RefreshCw, label: 'Require password change', action: () => patch({ must_change_password: true }, 'They’ll have to change it at next login') },
+    !self && !u.must_change_password && u.has_password && { icon: RefreshCw, label: 'Require password change', action: () => patch({ must_change_password: true }, 'They’ll have to change it at next login') },
     { icon: Monitor, label: 'Devices & sessions', action: () => sessionsDialog(u) },
     u.totp_enabled && !self && {
       icon: Lock, label: 'Turn off two-factor',
@@ -294,9 +299,9 @@ function DeleteUser({ u, close }: { u: AdminUser; close: () => void }) {
         },
       }]}
     >
-      <p className="muted">{`Permanently deletes ${plural(u.files, 'file')} (${fmtSize(u.used)}), ${plural(u.drops, 'drop')} and ${plural(u.shares, 'link')}.`}</p>
+      <p className="text-fg-2">{`Permanently deletes ${plural(u.files, 'file')} (${fmtSize(u.used)}), ${plural(u.drops, 'drop')} and ${plural(u.shares, 'link')}.`}</p>
       <Field label={`Type ${u.username} to confirm`}>
-        <input className="input" placeholder={u.username} autoComplete="off" data-select="no" value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <Input placeholder={u.username} autoComplete="off" data-select="no" value={typed} onChange={(e) => setTyped(e.target.value)} />
       </Field>
     </Modal>
   );
@@ -307,7 +312,7 @@ async function sessionsDialog(u: AdminUser) {
   try { list = await api<Session[]>('GET', `/api/admin/users/${u.id}/sessions`); } catch (e) { return fail(e); }
   modal({
     title: `Devices: ${displayName(u)}`,
-    children: list.length ? <div>{list.map((s) => <SessionRow key={s.id} s={s} />)}</div> : <p className="muted">Not signed in anywhere.</p>,
+    children: list.length ? <div>{list.map((s) => <SessionRow key={s.id} s={s} />)}</div> : <p className="text-fg-2">Not signed in anywhere.</p>,
     actions: [{ label: 'Close' }, ...(list.some((s) => !s.current) ? [{
       label: 'Sign out everywhere', danger: true,
       onClick: async () => {
@@ -360,16 +365,16 @@ function UserEditor({ user, settings, close }: { user: AdminUser | null; setting
         },
       }]}
     >
-      <div className="grid2">
-        <Field label="Username"><input className="input" value={f.username} autoComplete="off" required placeholder="e.g. anna" onChange={(e) => set('username')(e.target.value)} /></Field>
-        <Field label="Display name"><input className="input" value={f.display_name} autoComplete="off" placeholder="e.g. Anna Kowalska" onChange={(e) => set('display_name')(e.target.value)} /></Field>
-        <Field label="Email"><input className="input" type="email" value={f.email} autoComplete="off" placeholder="Optional" onChange={(e) => set('email')(e.target.value)} /></Field>
+      <div className={grid2}>
+        <Field label="Username"><Input value={f.username} autoComplete="off" required placeholder="e.g. anna" onChange={(e) => set('username')(e.target.value)} /></Field>
+        <Field label="Display name"><Input value={f.display_name} autoComplete="off" placeholder="e.g. Anna Kowalska" onChange={(e) => set('display_name')(e.target.value)} /></Field>
+        <Field label="Email"><Input type="email" value={f.email} autoComplete="off" placeholder="Optional" onChange={(e) => set('email')(e.target.value)} /></Field>
         <Field label="Storage quota"><SizeInput value={u.quota} onChange={set('quota')} placeholder="Unlimited" /></Field>
       </div>
       <Field label={isNew ? 'Password' : 'New password'}>
-        <div className="inline-group">
-          <input className="input" type="text" autoComplete="off" placeholder={isNew ? '' : 'Unchanged'} value={f.password} onChange={(e) => set('password')(e.target.value)} />
-          <button className="btn" type="button" onClick={() => set('password')(randomPassword())}><RefreshCw />Generate</button>
+        <div className="flex gap-1.5">
+          <Input className="flex-1" type="text" autoComplete="off" placeholder={isNew ? '' : 'Unchanged'} value={f.password} onChange={(e) => set('password')(e.target.value)} />
+          <Button type="button" onClick={() => set('password')(randomPassword())}><RefreshCw />Generate</Button>
         </div>
       </Field>
       <Check label="Change at next login" checked={f.must_change} onChange={set('must_change')} />
@@ -414,47 +419,61 @@ function ServerSettingsView({ st }: { st: ServerSettings }) {
   return (
     <form onSubmit={submit}>
       <Section title="General" desc="The name appears in the sidebar, page titles, sign-in pages, upload pages and notifications. The public URL is used in copied links. Leave it empty to use the address in the browser.">
-        <Field label="App name"><input className="input" value={f.app_name} maxLength={40} placeholder="tossr" onChange={(e) => set('app_name')(e.target.value)} /></Field>
-        <Field label="Public URL"><input className="input" value={f.base_url} placeholder={location.origin} onChange={(e) => set('base_url')(e.target.value)} /></Field>
-        <div className="grid2">
-          <Field label="Login lasts (days)"><input className="input" type="number" min="1" max="365" value={f.session_days} onChange={num('session_days')} /></Field>
+        <Field label="App name"><Input value={f.app_name} maxLength={40} placeholder="tossr" onChange={(e) => set('app_name')(e.target.value)} /></Field>
+        <Field label="Public URL"><Input value={f.base_url} placeholder={location.origin} onChange={(e) => set('base_url')(e.target.value)} /></Field>
+        <div className={grid2}>
+          <Field label="Login lasts (days)"><Input type="number" min="1" max="365" value={f.session_days} onChange={num('session_days')} /></Field>
           <Field label="Keep activity for">
-            <div className="row">
-              <input className="input" type="number" min="1" max={ACTIVITY_MAX[f.activity_unit]} value={f.activity_keep} onChange={num('activity_keep')} />
-              <select className="input" style={{ width: 'auto' }} value={f.activity_unit} onChange={(e) => set('activity_unit')(e.target.value as ActivityUnit)}>
+            <div className="flex items-center gap-2">
+              <Input type="number" min="1" max={ACTIVITY_MAX[f.activity_unit]} value={f.activity_keep} onChange={num('activity_keep')} />
+              <Select auto value={f.activity_unit} onChange={(e) => set('activity_unit')(e.target.value as ActivityUnit)}>
                 <option value="day">days</option>
                 <option value="month">months</option>
                 <option value="year">years</option>
-              </select>
+              </Select>
             </div>
           </Field>
         </div>
         <Check label="Allow public sign-up" checked={f.signup} onChange={set('signup')} />
       </Section>
       <Section title="Uploads" desc="Keep the chunk size below your reverse proxy’s request body limit.">
-        <div className="grid2">
+        <div className={grid2}>
           <Field label="Max file size"><SizeInput value={st.max_file_size} onChange={set('max_file_size')} placeholder="Unlimited" /></Field>
           <Field label="Chunk size"><SizeInput value={st.chunk_size} onChange={set('chunk_size')} placeholder="8" /></Field>
-          <Field label="Parallel uploads"><input className="input" type="number" min="1" max="10" value={f.parallel_uploads} onChange={num('parallel_uploads')} /></Field>
+          <Field label="Parallel uploads"><Input type="number" min="1" max="10" value={f.parallel_uploads} onChange={num('parallel_uploads')} /></Field>
         </div>
       </Section>
       <Section title="New users" desc="Defaults for accounts created from now on.">
-        <div className="grid2">
+        <div className={grid2}>
           <Field label="Role"><RoleSelect value={f.default_role} onChange={set('default_role')} /></Field>
           <Field label="Default quota"><SizeInput value={st.default_quota} onChange={set('default_quota')} placeholder="Unlimited" /></Field>
         </div>
       </Section>
-      <Section><div><button className="btn primary" type="submit">Save settings</button></div></Section>
+      <Section><div><Button variant="primary" type="submit">Save settings</Button></div></Section>
     </form>
   );
 }
 
 // ---- page
 
-type Tab = 'users' | 'roles' | 'settings' | 'activity' | 'security' | 'backups';
+type Tab = 'users' | 'roles' | 'settings' | 'sso' | 'activity' | 'security' | 'backups';
 
 function TabLink({ tab, current, href, icon: Ic, children }: { tab: Tab; current: Tab; href: string; icon: typeof Users; children: ReactNode }) {
-  return <Link href={href} className={cn(tab === current && 'active')}><Ic />{children}</Link>;
+  return (
+    <Link
+      href={href}
+      className={cn(
+        '-mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[7px] hover:text-fg hover:no-underline',
+        tab === current ? 'border-fg font-medium text-fg' : 'border-transparent text-fg-2',
+      )}
+    >
+      <Ic />{children}
+    </Link>
+  );
+}
+
+function Count({ warn = false, children }: { warn?: boolean; children: ReactNode }) {
+  return <span className={cn('text-xs', warn ? 'text-warn' : 'text-fg-3')}>{children}</span>;
 }
 
 export function AdminPage({ tab }: { tab: Tab }) {
@@ -465,8 +484,8 @@ export function AdminPage({ tab }: { tab: Tab }) {
   const keepN = users.data?.settings.activity_keep, keepUnit = users.data?.settings.activity_unit;
   useEffect(() => { if (keepN && keepUnit) setState({ activityKeep: { n: keepN, unit: keepUnit } }); }, [keepN, keepUnit]);
   const error = users.error || rolesQ.error;
-  if (error) return <div className="card"><Empty title="Couldn’t load administration"><p>{error.message}</p></Empty></div>;
-  if (!users.data || !rolesQ.data) return <div className="page-loading" />;
+  if (error) return <div className={card}><Empty title="Couldn’t load administration"><p>{error.message}</p></Empty></div>;
+  if (!users.data || !rolesQ.data) return <div className={pageLoading} />;
   const data = users.data;
   const checks = security.data || [];
   const warnings = checks.filter((c) => c.level === 'warn').length;
@@ -475,6 +494,7 @@ export function AdminPage({ tab }: { tab: Tab }) {
   switch (tab) {
     case 'settings': view = <ServerSettingsView key={JSON.stringify(data.settings)} st={data.settings} />; break;
     case 'roles': view = <RolesView data={rolesQ.data} />; break;
+    case 'sso': view = <SSOView />; break;
     case 'activity': view = <ActivityView endpoint="/api/admin/activity" admin />; break;
     case 'security': view = <SecurityView checks={checks} />; break;
     case 'backups': view = <BackupsView />; break;
@@ -483,18 +503,19 @@ export function AdminPage({ tab }: { tab: Tab }) {
 
   return (
     <>
-      <div className="page-head">
-        <h1 className="grow">Administration</h1>
-        {tab === 'users' ? <button className="btn primary" onClick={() => userEditor(null, data.settings)}><Plus />Add user</button> : null}
-        {tab === 'roles' ? <button className="btn primary" onClick={() => roleEditor(null)}><Plus />New role</button> : null}
+      <div className={pageHead}>
+        <h1 className="min-w-0 flex-1">Administration</h1>
+        {tab === 'users' ? <Button variant="primary" onClick={() => userEditor(null, data.settings)}><Plus />Add user</Button> : null}
+        {tab === 'roles' ? <Button variant="primary" onClick={() => roleEditor(null)}><Plus />New role</Button> : null}
       </div>
-      <div className="tabs">
-        <TabLink tab="users" current={tab} href="/admin" icon={Users}>Users<span className="count">{data.users.length}</span></TabLink>
-        <TabLink tab="roles" current={tab} href="/admin/roles" icon={Shield}>Roles<span className="count">{rolesQ.data.roles.length}</span></TabLink>
+      <div className="-mt-0.5 mb-[18px] flex gap-0.5 overflow-x-auto border-b">
+        <TabLink tab="users" current={tab} href="/admin" icon={Users}>Users<Count>{data.users.length}</Count></TabLink>
+        <TabLink tab="roles" current={tab} href="/admin/roles" icon={Shield}>Roles<Count>{rolesQ.data.roles.length}</Count></TabLink>
         <TabLink tab="settings" current={tab} href="/admin/settings" icon={Settings}>Server settings</TabLink>
+        <TabLink tab="sso" current={tab} href="/admin/sso" icon={LogIn}>Single sign-on</TabLink>
         <TabLink tab="activity" current={tab} href="/admin/activity" icon={Clock}>Activity</TabLink>
         <TabLink tab="backups" current={tab} href="/admin/backups" icon={DatabaseBackup}>Backups</TabLink>
-        <TabLink tab="security" current={tab} href="/admin/security" icon={Lock}>Security{warnings ? <span className="count warn">{warnings}</span> : null}</TabLink>
+        <TabLink tab="security" current={tab} href="/admin/security" icon={Lock}>Security{warnings ? <Count warn>{warnings}</Count> : null}</TabLink>
       </div>
       {view}
     </>

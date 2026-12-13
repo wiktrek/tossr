@@ -1,12 +1,26 @@
 import { X } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Brand, Field, FileIcon, PrivacyNote, useTitle } from '@/components/common';
+import { Brand, Field, FileIcon, PrivacyNote, Progress, useTitle } from '@/components/common';
+import { Button } from '@/components/ui/button';
+import { Input, Textarea } from '@/components/ui/input';
 import { api, errorMessage } from '@/lib/api';
 import { fileKind, fmtDate, fmtSize } from '@/lib/format';
 import { publicUpload } from '@/lib/store';
 import type { Privacy, UploadSlot } from '@/lib/types';
 import { filesFromDrop, pickFiles, pool, uploadToSlot } from '@/lib/upload';
+import { card, errorBox, grid2, notice, pageLoading } from '@/lib/styles';
 import { cn } from '@/lib/utils';
+
+// the card on public pages; its h1 is a size up from the app's
+export const PUBLIC_CARD = cn(card, 'w-full max-w-[560px] p-6 max-sm:p-[18px] [&_h1]:text-4xl');
+export const FROM = 'mt-1 text-fg-2';
+
+// a click-or-drop area for picking files
+export const dropzone = (over: boolean) => cn(
+  'cursor-pointer rounded-md border border-dashed bg-surface-2 px-5 py-7 text-center hover:border-brand hover:text-fg-2',
+  over ? 'border-brand text-fg-2' : 'border-border-strong text-fg-3',
+);
+export const DROPZONE_TITLE = 'block font-medium text-fg';
 
 interface DropInfo {
   title: string;
@@ -27,7 +41,7 @@ interface DropInfo {
 }
 
 export function PublicFrame({ children }: { children: ReactNode }) {
-  return <div className="public"><Brand />{children}</div>;
+  return <div className="flex min-h-screen flex-col items-center px-4 pt-12 pb-10 max-sm:pt-5"><Brand />{children}</div>;
 }
 
 function extOk(name: string, rules?: string) {
@@ -60,26 +74,26 @@ export function PublicDropPage({ slug }: { slug: string }) {
     return () => { live = false; };
   }, [slug, round]);
 
-  if (loadError) return <PublicFrame><div className="card public-card"><h1>Drop not found</h1><p className="from">{loadError}</p></div></PublicFrame>;
-  if (!info) return <PublicFrame><div className="card public-card page-loading" /></PublicFrame>;
+  if (loadError) return <PublicFrame><div className={PUBLIC_CARD}><h1>Drop not found</h1><p className={FROM}>{loadError}</p></div></PublicFrame>;
+  if (!info) return <PublicFrame><div className={cn(PUBLIC_CARD, pageLoading)} /></PublicFrame>;
 
   const header = (
     <>
       <h1>{info.title}</h1>
-      <p className="from">{`Send files to ${info.owner}`}</p>
-      {info.description ? <p className="descr">{info.description}</p> : null}
+      <p className={FROM}>{`Send files to ${info.owner}`}</p>
+      {info.description ? <p className="mt-3 break-words whitespace-pre-wrap">{info.description}</p> : null}
     </>
   );
 
   if (info.closed) {
-    return <PublicFrame><div className="card public-card">{header}<p className="notice" style={{ marginTop: 18 }}>{`This drop is closed: ${info.closed}`}</p></div></PublicFrame>;
+    return <PublicFrame><div className={PUBLIC_CARD}>{header}<p className={cn(notice, 'mt-[18px]')}>{`This drop is closed: ${info.closed}`}</p></div></PublicFrame>;
   }
   if (info.password_required && password === null) {
     return (
       <PublicFrame>
-        <div className="card public-card">
+        <div className={PUBLIC_CARD}>
           <h1>{info.title}</h1>
-          <p className="from">{`Send files to ${info.owner}`}</p>
+          <p className={FROM}>{`Send files to ${info.owner}`}</p>
           <Unlock slug={slug} onUnlock={(pw, description) => { setPassword(pw); setInfo({ ...info, description }); }} />
         </div>
       </PublicFrame>
@@ -87,7 +101,7 @@ export function PublicDropPage({ slug }: { slug: string }) {
   }
   return (
     <PublicFrame>
-      <div className="card public-card">
+      <div className={PUBLIC_CARD}>
         <DropForm key={round} slug={slug} info={info} password={password || ''} header={header} again={() => { setInfo(null); setRound(round + 1); }} />
       </div>
     </PublicFrame>
@@ -105,17 +119,19 @@ function Unlock({ slug, onUnlock }: { slug: string; onUnlock: (pw: string, descr
     } catch (ex) { setError(errorMessage(ex)); }
   }
   return (
-    <form className="stack" style={{ marginTop: 20 }} onSubmit={submit}>
+    <form className="mt-5 flex flex-col gap-3" onSubmit={submit}>
       <Field label="This drop is password-protected">
-        <input className="input" type="password" placeholder="Password" autoComplete="off" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} />
+        <Input type="password" placeholder="Password" autoComplete="off" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} />
       </Field>
-      {error ? <div className="error-box">{error}</div> : null}
-      <button className="btn primary lg" type="submit">Continue</button>
+      {error ? <div className={errorBox}>{error}</div> : null}
+      <Button variant="primary" size="lg" type="submit">Continue</Button>
     </form>
   );
 }
 
 let pickId = 1;
+
+export const PFILE = 'flex items-center gap-2.5 border-b py-[7px] last:border-b-0';
 
 function DropForm({ slug, info, password, header, again }: { slug: string; info: DropInfo; password: string; header: ReactNode; again: () => void }) {
   const [picked, setPicked] = useState<Picked[]>([]);
@@ -188,27 +204,27 @@ function DropForm({ slug, info, password, header, again }: { slug: string; info:
   if (phase.kind === 'done') {
     const { ok, failed } = phase;
     return (
-      <div className="success">
+      <div className="pt-2 pb-0.5">
         <h1>{ok ? 'Files sent' : 'Upload failed'}</h1>
-        <p className="muted" style={{ marginTop: 6 }}>{ok ? `${ok} file${ok > 1 ? 's' : ''} delivered to ${info.owner}.` : 'Nothing could be uploaded.'}</p>
-        {failed.length ? <div className="error-box" style={{ marginTop: 14, textAlign: 'left' }}>{failed.map(([n, m], i) => <div key={i}>{`${n}: ${m}`}</div>)}</div> : null}
-        <button className="btn" style={{ marginTop: 20 }} onClick={again}>Send more files</button>
+        <p className="mt-1.5 text-fg-2">{ok ? `${ok} file${ok > 1 ? 's' : ''} delivered to ${info.owner}.` : 'Nothing could be uploaded.'}</p>
+        {failed.length ? <div className={cn(errorBox, 'mt-3.5 text-left')}>{failed.map(([n, m], i) => <div key={i}>{`${n}: ${m}`}</div>)}</div> : null}
+        <Button className="mt-5" onClick={again}>Send more files</Button>
       </div>
     );
   }
 
   const sending = phase.kind === 'sending';
   const list = (
-    <div className="pfiles">
+    <div className="flex flex-col">
       {picked.map((p) => (
-        <div key={p.id} className={cn('pfile', (p.error || p.failed) && 'bad')}>
+        <div key={p.id} className={PFILE}>
           <FileIcon name={p.file.name} mime={p.file.type} />
-          <div className="grow" style={{ minWidth: 0 }}>
-            <div className="label ellipsis">{p.file.name}</div>
-            <div className="small faint">{p.failed || p.error || fmtSize(p.file.size)}</div>
-            <div className="bar"><div style={{ width: `${p.file.size ? (p.loaded / p.file.size) * 100 : p.loaded ? 100 : 0}%` }} /></div>
+          <div className="min-w-0 flex-1">
+            <div className={cn('truncate', (p.error || p.failed) && 'text-danger')}>{p.file.name}</div>
+            <div className="text-sm text-fg-3">{p.failed || p.error || fmtSize(p.file.size)}</div>
+            <Progress className="mt-1 h-0.5" pct={p.file.size ? (p.loaded / p.file.size) * 100 : p.loaded ? 100 : 0} />
           </div>
-          {sending ? null : <button className="btn ghost icon sm" type="button" title="Remove" onClick={() => setPicked(picked.filter((x) => x.id !== p.id))}><X /></button>}
+          {sending ? null : <Button variant="ghost" size="icon-sm" type="button" title="Remove" onClick={() => setPicked(picked.filter((x) => x.id !== p.id))}><X /></Button>}
         </div>
       ))}
     </div>
@@ -219,12 +235,12 @@ function DropForm({ slug, info, password, header, again }: { slug: string; info:
     return (
       <>
         {header}
-        <div className="stack" style={{ marginTop: 22 }}>
-          <div className="row">
-            <h2 className="grow">Uploading…</h2>
-            <div className="small muted">{progress.done ? `${fmtSize(progress.done)} of ${fmtSize(totalBytes)}${progress.secs > 2 ? ` · ${fmtSize(progress.rate)}/s` : ''}` : 'Starting…'}</div>
+        <div className="mt-[22px] flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            <h2 className="min-w-0 flex-1">Uploading…</h2>
+            <div className="text-sm text-fg-2">{progress.done ? `${fmtSize(progress.done)} of ${fmtSize(totalBytes)}${progress.secs > 2 ? ` · ${fmtSize(progress.rate)}/s` : ''}` : 'Starting…'}</div>
           </div>
-          <div className="big-progress"><div style={{ width: `${(progress.done / totalBytes) * 100}%` }} /></div>
+          <Progress className="h-1 rounded-[2px]" pct={(progress.done / totalBytes) * 100} />
           {list}
         </div>
       </>
@@ -242,37 +258,37 @@ function DropForm({ slug, info, password, header, again }: { slug: string; info:
   return (
     <>
       {header}
-      {chips.length ? <div className="chips">{chips.map((c) => <span key={c} className="badge">{c}</span>)}</div> : null}
+      {chips.length ? <div className="mt-3.5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-fg-3">{chips.map((c) => <span key={c} className="whitespace-nowrap">{c}</span>)}</div> : null}
       <PrivacyNote privacy={info.privacy} />
-      <div className="stack" style={{ marginTop: 22, gap: 14 }}>
+      <div className="mt-[22px] flex flex-col gap-3.5">
         <div
-          className={cn('dropzone', over && 'over')} tabIndex={0} role="button"
+          className={dropzone(over)} tabIndex={0} role="button"
           onClick={choose}
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void choose(); } }}
           onDragOver={(e) => { e.preventDefault(); setOver(true); }}
           onDragLeave={() => setOver(false)}
           onDrop={async (e) => { e.preventDefault(); setOver(false); addFiles((await filesFromDrop(e.dataTransfer)).map((g) => g.file)); }}
         >
-          <strong>Drop files here</strong><span>or click to choose them</span>
+          <strong className={DROPZONE_TITLE}>Drop files here</strong><span>or click to choose them</span>
         </div>
         {list}
-        <div className="grid2">
+        <div className={grid2}>
           <Field label={info.require_name ? 'Your name' : 'Your name (optional)'}>
-            <input className="input" placeholder={info.require_name ? 'Required' : 'Optional'} maxLength={100} autoComplete="name" value={who.name} onChange={(e) => setWho({ ...who, name: e.target.value })} />
+            <Input placeholder={info.require_name ? 'Required' : 'Optional'} maxLength={100} autoComplete="name" value={who.name} onChange={(e) => setWho({ ...who, name: e.target.value })} />
           </Field>
           <Field label={info.require_email ? 'Your email' : 'Email (optional)'}>
-            <input className="input" type="email" placeholder={info.require_email ? 'Required' : 'Optional'} maxLength={200} autoComplete="email" value={who.email} onChange={(e) => setWho({ ...who, email: e.target.value })} />
+            <Input type="email" placeholder={info.require_email ? 'Required' : 'Optional'} maxLength={200} autoComplete="email" value={who.email} onChange={(e) => setWho({ ...who, email: e.target.value })} />
           </Field>
         </div>
         {info.allow_message ? (
           <Field label="Message">
-            <textarea className="input" placeholder="Optional message" rows={2} maxLength={2000} value={who.message} onChange={(e) => setWho({ ...who, message: e.target.value })} />
+            <Textarea placeholder="Optional message" rows={2} maxLength={2000} value={who.message} onChange={(e) => setWho({ ...who, message: e.target.value })} />
           </Field>
         ) : null}
-        {problem || error ? <div className="error-box">{problem || error}</div> : null}
-        <button className="btn primary lg block" type="button" disabled={!picked.length || !!problem} onClick={send}>
+        {problem || error ? <div className={errorBox}>{problem || error}</div> : null}
+        <Button variant="primary" size="lg" block type="button" disabled={!picked.length || !!problem} onClick={send}>
           <span>{picked.length ? `Send ${picked.length} file${picked.length > 1 ? 's' : ''} · ${fmtSize(total)}` : 'Send files'}</span>
-        </button>
+        </Button>
       </div>
     </>
   );

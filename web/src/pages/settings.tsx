@@ -1,16 +1,22 @@
 import { useQuery } from '@tanstack/react-query';
-import { Copy, KeyRound, Monitor, Plus } from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
-import { Check, copyText, fail, Field, LinkBox, METADATA_NOTE, toast, useTitle } from '@/components/common';
+import { Copy, KeyRound, LogIn, Monitor, MonitorSmartphone, Plus, type LucideIcon } from 'lucide-react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Badge, Check, copyText, fail, Field, LinkBox, METADATA_NOTE, More, RowIcon, Segmented, toast, useTitle } from '@/components/common';
+import { QR } from '@/components/qr-dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { confirmDialog, modal, openDialog, Modal, passwordPrompt } from '@/components/dialogs';
 import { THEMES, useTheme } from '@/components/shell';
 import { api } from '@/lib/api';
 import { describeUA, fmtDate, fmtSize, plural, timeAgo } from '@/lib/format';
 import { qrSvg } from '@/lib/qr';
 import { keys, loadStatus, queries, refresh } from '@/lib/query';
+import { takeParam } from '@/lib/router';
 import { baseURL, can, getState, setUser, useAppState } from '@/lib/store';
-import type { AppPassword, Perms, Session, User } from '@/lib/types';
+import type { AppPassword, Identity, Perms, Session, SSOButton, User } from '@/lib/types';
 import { saveBlob } from '@/lib/upload';
+import { grid2, pageHead } from '@/lib/styles';
+import { cn } from '@/lib/utils';
 
 // permission key, label in the role editor, short form for summaries, group
 export const PERM_INFO: [keyof Perms, string, string, string][] = [
@@ -36,26 +42,41 @@ export function permText(perms: Perms = {}, isAdmin = false) {
 // settings-page section: label column on the left, content on the right
 export function Section({ title, desc, children }: { title?: string; desc?: ReactNode; children: ReactNode }) {
   return (
-    <section className="section">
-      {title ? <header><h2>{title}</h2>{desc ? <p>{desc}</p> : null}</header> : <div />}
-      <div className="stack">{children}</div>
+    <section className="grid grid-cols-[200px_1fr] gap-6 border-t py-5 first:border-t-0 first:pt-1 max-lg:grid-cols-1 max-lg:gap-3">
+      {title ? <header><h2 className="text-base">{title}</h2>{desc ? <p className="mt-[3px] text-sm text-fg-3">{desc}</p> : null}</header> : <div />}
+      <div className="flex max-w-[520px] flex-col gap-3">{children}</div>
     </section>
   );
 }
 
+// one line in a list of things: icon, name, details, then actions
+export function ItemRow({ icon, title, meta, titleClassName, children }: {
+  icon: LucideIcon; title: ReactNode; meta: ReactNode; titleClassName?: string; children?: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-2 border-b py-2.5">
+      <RowIcon icon={icon} />
+      <div className="min-w-0 flex-1">
+        <div className={cn('font-[550]', titleClassName)}>{title}</div>
+        <div className="truncate text-sm text-fg-3">{meta}</div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// key/value list, e.g. account details
+export const KV = 'grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-md [&_dd]:min-w-0 [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-fg-3';
+
 export function SessionRow({ s, onRevoke }: { s: Session; onRevoke?: (s: Session) => void }) {
   return (
-    <div className="row" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
-      <span className="ficon"><Monitor /></span>
-      <div className="grow" style={{ minWidth: 0 }}>
-        <div style={{ fontWeight: 550 }}>
-          {describeUA(s.user_agent)}
-          {s.current ? <span className="badge ok" style={{ marginLeft: 8 }}>This device</span> : null}
-        </div>
-        <div className="small faint ellipsis">{`${s.ip || 'unknown IP'} · active ${timeAgo(s.last_seen_at || s.created_at)} · signed in ${fmtDate(s.created_at, false)}`}</div>
-      </div>
-      {onRevoke && !s.current ? <button className="btn sm" type="button" onClick={() => onRevoke(s)}>Sign out</button> : null}
-    </div>
+    <ItemRow
+      icon={Monitor}
+      title={<>{describeUA(s.user_agent)}{s.current ? <Badge tone="ok" className="ml-2">This device</Badge> : null}</>}
+      meta={`${s.ip || 'unknown IP'} · active ${timeAgo(s.last_seen_at || s.created_at)} · signed in ${fmtDate(s.created_at, false)}`}
+    >
+      {onRevoke && !s.current ? <Button size="sm" type="button" onClick={() => onRevoke(s)}>Sign out</Button> : null}
+    </ItemRow>
   );
 }
 
@@ -70,35 +91,70 @@ function ProfileForm({ u }: { u: User }) {
     } catch (ex) { fail(ex); }
   }
   return (
-    <form className="stack" onSubmit={submit}>
-      <div className="grid2">
-        <Field label="Display name"><input className="input" value={dname} placeholder={u.username} autoComplete="name" onChange={(e) => setDname(e.target.value)} /></Field>
-        <Field label="Email"><input className="input" type="email" value={email} placeholder="you@example.com" autoComplete="email" onChange={(e) => setEmail(e.target.value)} /></Field>
+    <form className="flex flex-col gap-3" onSubmit={submit}>
+      <div className={grid2}>
+        <Field label="Display name"><Input value={dname} placeholder={u.username} autoComplete="name" onChange={(e) => setDname(e.target.value)} /></Field>
+        <Field label="Email"><Input type="email" value={email} placeholder="you@example.com" autoComplete="email" onChange={(e) => setEmail(e.target.value)} /></Field>
       </div>
-      <div><button className="btn primary" type="submit">Save profile</button></div>
+      <div><Button variant="primary" type="submit">Save profile</Button></div>
     </form>
   );
 }
 
-function PasswordForm() {
+// accounts created through single sign-on have no password until they set one here
+function PasswordForm({ hasPassword }: { hasPassword: boolean }) {
   const [cur, setCur] = useState('');
   const [nw, setNw] = useState('');
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
       await api('POST', '/api/me/password', { current: cur, new: nw });
-      toast('Password changed. Other devices were signed out.');
+      toast(hasPassword ? 'Password changed. Other devices were signed out.' : 'Password set. Other devices were signed out.');
       setCur(''); setNw(''); refresh(keys.sessions);
+      if (!hasPassword) await loadStatus();
     } catch (ex) { fail(ex); }
   }
   return (
-    <form className="stack" onSubmit={submit}>
-      <div className="grid2">
-        <Field label="Current password"><input className="input" type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} /></Field>
-        <Field label="New password"><input className="input" type="password" autoComplete="new-password" value={nw} onChange={(e) => setNw(e.target.value)} /></Field>
+    <form className="flex flex-col gap-3" onSubmit={submit}>
+      <div className={grid2}>
+        {hasPassword ? <Field label="Current password"><Input type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} /></Field> : null}
+        <Field label="New password"><Input type="password" autoComplete="new-password" value={nw} onChange={(e) => setNw(e.target.value)} /></Field>
       </div>
-      <div><button className="btn primary" type="submit">Change password</button></div>
+      <div><Button variant="primary" type="submit">{hasPassword ? 'Change password' : 'Set password'}</Button></div>
     </form>
+  );
+}
+
+function LinkedAccounts({ list, providers }: { list: Identity[]; providers: SSOButton[] }) {
+  async function link(p: SSOButton) {
+    try {
+      const r = await api<{ url: string }>('POST', `/api/me/sso/${encodeURIComponent(p.id)}`);
+      location.href = r.url;
+    } catch (e) { fail(e); }
+  }
+  async function unlink(i: Identity) {
+    if (!(await confirmDialog(`Remove ${i.provider_name}?`, `You won’t be able to sign in with this ${i.provider_name} account any more.`, { label: 'Remove' }))) return;
+    try { await api('DELETE', `/api/me/identities/${i.id}`); toast('Removed'); refresh(keys.identities); } catch (e) { fail(e); }
+  }
+  const unlinked = providers.filter((p) => !list.some((i) => i.provider === p.id));
+  return (
+    <div className="flex flex-col gap-3">
+      {list.length ? (
+        <div>
+          {list.map((i) => (
+            <ItemRow
+              key={i.id} icon={LogIn} title={i.provider_name}
+              meta={[i.email, `linked ${fmtDate(i.created_at, false)}`, i.last_used_at ? `used ${timeAgo(i.last_used_at)}` : 'never used'].filter(Boolean).join(' · ')}
+            >
+              <Button size="sm" type="button" onClick={() => unlink(i)}>Remove</Button>
+            </ItemRow>
+          ))}
+        </div>
+      ) : null}
+      {unlinked.length ? (
+        <div className="flex items-center gap-2">{unlinked.map((p) => <Button key={p.id} type="button" onClick={() => link(p)}><Plus />{`Link ${p.name}`}</Button>)}</div>
+      ) : null}
+    </div>
   );
 }
 
@@ -113,9 +169,9 @@ function PrivacySetting({ u }: { u: User }) {
     } catch (ex) { setOn(!v); fail(ex); }
   }
   return (
-    <div className="stack" style={{ gap: 8 }}>
+    <div className="flex flex-col gap-2">
       <Check label="Remove location and camera details from photos I upload" checked={on} onChange={change} />
-      <p className="small faint">{'Applies to uploads in the browser from now on. To clean a photo you already uploaded, use “Remove location and camera details” in its menu. Files you already have, and files added over WebDAV, are not changed. ' + METADATA_NOTE}</p>
+      <p className="text-sm text-fg-3">{'Applies to uploads in the browser from now on. To clean a photo you already uploaded, use “Remove location and camera details” in its menu. Files you already have, and files added over WebDAV, are not changed. ' + METADATA_NOTE}</p>
     </div>
   );
 }
@@ -123,21 +179,14 @@ function PrivacySetting({ u }: { u: User }) {
 function ThemePicker() {
   const [mode, setMode] = useTheme();
   return (
-    <div className="segmented">
-      {THEMES.map(([m, Ic, label]) => (
-        <label key={m}>
-          <input type="radio" name="theme" value={m} checked={m === mode} onChange={() => setMode(m)} />
-          <span><Ic />{label}</span>
-        </label>
-      ))}
-    </div>
+    <Segmented name="theme" value={mode} options={THEMES} onChange={setMode} />
   );
 }
 
 export function secretDialog(title: string, text: ReactNode, value: string, what: string, extra: { label: string; onClick: () => false }[] = []) {
   modal({
     title,
-    children: <><p className="muted">{text}</p><pre className="codes">{value}</pre></>,
+    children: <><p className="text-fg-2">{text}</p><pre className="columns-2 rounded-sm bg-surface-2 px-4 py-3 text-center font-mono text-base leading-[1.7]">{value}</pre></>,
     actions: [...extra, { label: 'Copy', onClick: () => { void copyText(value, what); return false; } }, { label: 'Done', primary: true }],
   });
 }
@@ -169,20 +218,19 @@ function TotpSetup({ setup, close }: { setup: { secret: string; uri: string }; c
         },
       }]}
     >
-      <p className="muted">Scan this with an authenticator app (Aegis, 2FAS, Google Authenticator, 1Password, …), then enter the 6-digit code it shows.</p>
-      <div className="qr" dangerouslySetInnerHTML={{ __html: qrSvg(setup.uri) }} />
-      <details className="more">
-        <summary>Can’t scan it?</summary>
-        <div className="stack" style={{ marginTop: 8 }}>
-          <p className="small muted">Enter this key in the app (time-based, 6 digits):</p>
-          <div className="linkbox">
-            <input className="input" value={grouped} readOnly data-select="no" />
-            <button className="btn" type="button" onClick={() => copyText(setup.secret, 'Key')}><Copy />Copy</button>
+      <p className="text-fg-2">Scan this with an authenticator app (Aegis, 2FAS, Google Authenticator, 1Password, …), then enter the 6-digit code it shows.</p>
+      <div className={QR} dangerouslySetInnerHTML={{ __html: qrSvg(setup.uri) }} />
+      <More summary="Can’t scan it?">
+        <div className="mt-2 flex flex-col gap-3">
+          <p className="text-sm text-fg-2">Enter this key in the app (time-based, 6 digits):</p>
+          <div className="flex gap-1.5">
+            <Input code className="flex-1" value={grouped} readOnly data-select="no" />
+            <Button type="button" onClick={() => copyText(setup.secret, 'Key')}><Copy />Copy</Button>
           </div>
         </div>
-      </details>
+      </More>
       <Field label="Code">
-        <input className="input" autoComplete="one-time-code" inputMode="numeric" placeholder="123456" maxLength={8} required value={code} onChange={(e) => setCode(e.target.value)} />
+        <Input autoComplete="one-time-code" inputMode="numeric" placeholder="123456" maxLength={8} required value={code} onChange={(e) => setCode(e.target.value)} />
       </Field>
     </Modal>
   );
@@ -196,7 +244,8 @@ async function totpSetupDialog() {
 }
 
 function TwoFactor({ u }: { u: User }) {
-  if (!u.totp_enabled) return <div><button className="btn" type="button" onClick={totpSetupDialog}>Set up</button></div>;
+  if (!u.has_password && !u.totp_enabled) return <p className="text-sm text-fg-2">You sign in with single sign-on, where your provider asks for a second step. Set a password to use two-factor sign-in here too.</p>;
+  if (!u.totp_enabled) return <div><Button type="button" onClick={totpSetupDialog}>Set up</Button></div>;
   const left = u.recovery_left ?? 0;
   async function newCodes() {
     const pw = await passwordPrompt('New recovery codes', 'Your current codes stop working.', 'Create codes');
@@ -212,12 +261,12 @@ function TwoFactor({ u }: { u: User }) {
     try { await api('POST', '/api/me/totp/disable', { password: pw }); await loadStatus(); toast('Two-factor sign-in is off'); } catch (e) { fail(e); }
   }
   return (
-    <div className="stack">
-      <p><span className="badge ok">On</span> <span className="small muted">{`${plural(left, 'recovery code')} left`}</span></p>
-      {left <= 3 ? <p className="small" style={{ color: 'var(--warn)' }}>You are running out of recovery codes. Create new ones.</p> : null}
-      <div className="row">
-        <button className="btn" type="button" onClick={newCodes}>New recovery codes</button>
-        <button className="btn danger" type="button" onClick={turnOff}>Turn off</button>
+    <div className="flex flex-col gap-3">
+      <p><Badge tone="ok">On</Badge> <span className="text-sm text-fg-2">{`${plural(left, 'recovery code')} left`}</span></p>
+      {left <= 3 ? <p className="text-sm text-warn">You are running out of recovery codes. Create new ones.</p> : null}
+      <div className="flex items-center gap-2">
+        <Button type="button" onClick={newCodes}>New recovery codes</Button>
+        <Button variant="danger" type="button" onClick={turnOff}>Turn off</Button>
       </div>
     </div>
   );
@@ -237,8 +286,8 @@ function NewAppPassword({ close }: { close: () => void }) {
         },
       }]}
     >
-      <p className="muted">Create one per device, so you can remove it if the device is lost.</p>
-      <Field label="Name"><input className="input" placeholder="e.g. Laptop, Phone, Backup job" maxLength={80} required value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      <p className="text-fg-2">Create one per device, so you can remove it if the device is lost.</p>
+      <Field label="Name"><Input placeholder="e.g. Laptop, Phone, Backup job" maxLength={80} required value={name} onChange={(e) => setName(e.target.value)} /></Field>
     </Modal>
   );
 }
@@ -250,33 +299,80 @@ function WebDav({ list, username }: { list: AppPassword[]; username: string }) {
     try { await api('DELETE', `/api/me/app-passwords/${p.id}`); toast('App password removed'); refresh(keys.appPasswords); } catch (e) { fail(e); }
   }
   return (
-    <div className="stack">
-      <dl className="kv"><dt>Address</dt><dd><LinkBox url={url} name="WebDAV" /></dd><dt>Username</dt><dd>{username}</dd></dl>
+    <div className="flex flex-col gap-3">
+      <dl className={KV}><dt>Address</dt><dd><LinkBox url={url} name="WebDAV" /></dd><dt>Username</dt><dd>{username}</dd></dl>
       {list.length ? (
         <div>
           {list.map((p) => (
-            <div key={p.id} className="row" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
-              <span className="ficon"><KeyRound /></span>
-              <div className="grow" style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 550 }}>{p.name}</div>
-                <div className="small faint ellipsis">
-                  {`created ${fmtDate(p.created_at, false)} · ${p.last_used_at ? `used ${timeAgo(p.last_used_at)}${p.last_ip ? ' from ' + p.last_ip : ''}` : 'never used'}`}
-                </div>
-              </div>
-              <button className="btn sm" type="button" onClick={() => remove(p)}>Remove</button>
-            </div>
+            <ItemRow
+              key={p.id} icon={KeyRound} title={p.name}
+              meta={`created ${fmtDate(p.created_at, false)} · ${p.last_used_at ? `used ${timeAgo(p.last_used_at)}${p.last_ip ? ' from ' + p.last_ip : ''}` : 'never used'}`}
+            >
+              <Button size="sm" type="button" onClick={() => remove(p)}>Remove</Button>
+            </ItemRow>
           ))}
         </div>
       ) : null}
-      <div><button className="btn" type="button" onClick={() => openDialog((close) => <NewAppPassword close={close} />)}><Plus />New app password</button></div>
+      <div><Button type="button" onClick={() => openDialog((close) => <NewAppPassword close={close} />)}><Plus />New app password</Button></div>
     </div>
   );
 }
 
+type LoginCode = { code: string; expires_at: number };
+
+// A one-time code for signing in on a device without typing the password there.
+function LoginCodeDialog({ first, close }: { first: LoginCode; close: () => void }) {
+  const [c, setC] = useState(first);
+  const [nowS, setNowS] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const t = setInterval(() => setNowS(Date.now() / 1000), 1000);
+    return () => clearInterval(t);
+  }, []);
+  // closing the dialog, however it's closed, cancels a code that wasn't used; the new device shows up in the list
+  const finish = () => {
+    close();
+    void api('DELETE', '/api/me/login-codes').catch(() => {});
+    refresh(keys.sessions);
+  };
+  const left = Math.max(0, Math.round(c.expires_at - nowS));
+  const url = `${baseURL().replace(/\/$/, '')}/login?code=${encodeURIComponent(c.code)}`;
+  return (
+    <Modal
+      title="Sign in on another device" close={finish}
+      actions={left ? [{ label: 'Done', primary: true }] : [{ label: 'Close' }, {
+        label: 'New code', primary: true,
+        onClick: async () => { setC(await api<LoginCode>('POST', '/api/me/login-codes')); return false; },
+      }]}
+    >
+      <p className="text-fg-2">On the other device, open the login page, choose “Use a code from another device” and enter this code. Or scan the QR code with its camera.</p>
+      <p className={cn('text-center font-mono text-3xl font-semibold tracking-[0.15em] select-all', !left && 'text-fg-3 line-through')}>{c.code}</p>
+      <p className="text-center text-sm text-fg-2">
+        {left ? `Works once, for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} more` : 'This code has expired.'}
+      </p>
+      {left ? <div className={QR} dangerouslySetInnerHTML={{ __html: qrSvg(url) }} /> : null}
+      <p className="text-sm text-fg-3">Only enter it on a device you trust: it signs in to your account without your password or two-factor code.</p>
+    </Modal>
+  );
+}
+
+async function loginCodeDialog() {
+  try {
+    const first = await api<LoginCode>('POST', '/api/me/login-codes');
+    openDialog((close) => <LoginCodeDialog first={first} close={close} />);
+  } catch (e) { fail(e); }
+}
+
 export function SettingsPage() {
   useTitle('Settings');
-  const { user: u, version } = useAppState();
+  const { user: u, version, sso } = useAppState();
   const sessions = useQuery(queries.sessions());
+  const identities = useQuery(queries.identities());
+  // back from linking an account at a provider
+  useEffect(() => {
+    const err = takeParam('sso_error'), linked = takeParam('sso_linked');
+    if (err) toast.error(err);
+    if (linked) toast(`${linked} linked. You can now sign in with it.`);
+  }, []);
   const webdav = can('webdav', u);
   const appPasswords = useQuery({ ...queries.appPasswords(), enabled: webdav });
   if (!u) return null;
@@ -287,10 +383,10 @@ export function SettingsPage() {
 
   return (
     <>
-      <div className="page-head"><h1>Settings</h1></div>
+      <div className={pageHead}><h1>Settings</h1></div>
       <div>
         <Section title="Account">
-          <dl className="kv">
+          <dl className={KV}>
             <dt>Username</dt><dd>{u.username}</dd>
             <dt>Role</dt><dd>{u.is_admin ? 'Administrator' : u.role || 'None'}</dd>
             <dt>Can</dt><dd>{permText(u.perms, u.is_admin)}</dd>
@@ -298,7 +394,14 @@ export function SettingsPage() {
           </dl>
         </Section>
         <Section title="Profile" desc="Shown to people who use your drops."><ProfileForm u={u} /></Section>
-        <Section title="Password" desc="Changing it signs out your other devices."><PasswordForm /></Section>
+        <Section title="Password" desc={u.has_password ? 'Changing it signs out your other devices.' : 'You sign in with single sign-on. Set a password to also sign in without it.'}>
+          <PasswordForm hasPassword={!!u.has_password} />
+        </Section>
+        {sso.length || identities.data?.length ? (
+          <Section title="Single sign-on" desc="Accounts you can sign in with instead of your password.">
+            <LinkedAccounts list={identities.data || []} providers={sso} />
+          </Section>
+        ) : null}
         <Section title="Two-factor sign-in" desc="Asks for a code from an authenticator app after your password."><TwoFactor u={u} /></Section>
         <Section title="Privacy"><PrivacySetting u={u} /></Section>
         {webdav && appPasswords.data ? (
@@ -308,9 +411,10 @@ export function SettingsPage() {
         ) : null}
         <Section title="Appearance"><ThemePicker /></Section>
         <Section title="Devices" desc="Where you are signed in.">
-          <div style={{ marginTop: -10 }}>{(sessions.data || []).map((s) => <SessionRow key={s.id} s={s} onRevoke={revoke} />)}</div>
+          <div className="-mt-2.5">{(sessions.data || []).map((s) => <SessionRow key={s.id} s={s} onRevoke={revoke} />)}</div>
+          <div><Button type="button" onClick={loginCodeDialog}><MonitorSmartphone />Sign in on another device</Button></div>
         </Section>
-        <p className="version">{`tossr ${version}`}</p>
+        <p className="text-xs text-fg-3">{`tossr ${version}`}</p>
       </div>
     </>
   );

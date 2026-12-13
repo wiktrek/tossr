@@ -1,10 +1,20 @@
+import { LogIn, MonitorSmartphone } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Brand, Field, useTitle } from '@/components/common';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { logout } from '@/components/shell';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { loadStatus } from '@/lib/query';
-import { Link, navigate } from '@/lib/router';
+import { Link, navigate, useParamOnce } from '@/lib/router';
 import { useAppState } from '@/lib/store';
+import { card, errorBox, noticeSmall } from '@/lib/styles';
+import { cn } from '@/lib/utils';
+
+const AUTH = 'grid min-h-screen place-items-center p-5';
+const AUTH_CARD = cn(card, 'w-full max-w-[360px] p-6');
+const BRAND = 'pb-1 text-xl';
+const LEAD = 'mb-5 text-fg-2';
 
 type Mode = 'login' | 'signup' | 'setup';
 
@@ -17,10 +27,16 @@ function isLocalHost() {
 
 export function AuthPage({ mode }: { mode: Mode }) {
   useTitle(undefined);
-  const { signup } = useAppState();
+  const { signup, sso, passwordLogin } = useAppState();
   const [f, setF] = useState({ username: '', display_name: '', email: '', password: '', code: '' });
   const [step, setStep] = useState<'creds' | 'code'>('creds');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(useParamOnce('sso_error'));
+  // a QR code from another device opens /login?code=…
+  const linkCode = useParamOnce('code');
+  const [deviceCode, setDeviceCode] = useState<string | null>(mode === 'login' && linkCode ? linkCode : null);
+  const ssoButtons = mode === 'login' ? sso : [];
+  // with password sign-in turned off, the form stays available to administrators behind a link
+  const [showForm, setShowForm] = useState(mode !== 'login' || passwordLogin);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
 
@@ -38,43 +54,94 @@ export function AuthPage({ mode }: { mode: Mode }) {
     } finally { setBusy(false); }
   }
 
+  async function submitCode(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError('');
+    try {
+      await api('POST', '/api/login/code', { code: deviceCode });
+      await loadStatus();
+      navigate('/', true);
+    } catch (ex) { setError(errorMessage(ex)); } finally { setBusy(false); }
+  }
+
   const insecure = location.protocol === 'http:' && !isLocalHost();
+  if (deviceCode !== null) {
+    return (
+      <div className={AUTH}>
+        <div className={AUTH_CARD}>
+          <Brand link={false} className={BRAND} />
+          <p className={LEAD}>Sign in with a code from another device</p>
+          <form className="flex flex-col gap-3" onSubmit={submitCode}>
+            <Field label="Code" hint="On a device where you're signed in, open Settings → Devices → Sign in on another device.">
+              <Input
+                code name="device-code" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} placeholder="ABCD-EFGH" maxLength={12} required autoFocus
+                value={deviceCode} onChange={(e) => setDeviceCode(e.target.value.toUpperCase())}
+              />
+            </Field>
+            {error ? <div className={errorBox}>{error}</div> : null}
+            <Button variant="primary" block type="submit" disabled={busy}>Sign in</Button>
+          </form>
+          <p className="mt-4 text-sm"><a href="#" onClick={(e) => { e.preventDefault(); setDeviceCode(null); setError(''); }}>← Sign in another way</a></p>
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className="auth">
-      <div className="card">
-        <Brand link={false} />
-        <p className="lead">{TITLES[mode]}</p>
-        {insecure ? <p className="notice small">This connection isn't encrypted (no HTTPS). Your password and files can be read by others on the network.</p> : null}
-        <form className="stack" onSubmit={submit}>
-          {step === 'creds' ? (
-            <div className="stack">
-              <Field label={mode === 'login' ? 'Username or email' : 'Username'}>
-                <input className="input" name="username" autoComplete="username" required autoFocus value={f.username} onChange={set('username')} />
-              </Field>
-              {mode !== 'login' ? (
-                <>
-                  <Field label="Display name"><input className="input" name="display_name" autoComplete="name" placeholder="Optional" value={f.display_name} onChange={set('display_name')} /></Field>
-                  <Field label="Email"><input className="input" type="email" name="email" autoComplete="email" placeholder="Optional" value={f.email} onChange={set('email')} /></Field>
-                </>
-              ) : null}
-              <Field label="Password">
-                <input className="input" type="password" name="password" required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password} onChange={set('password')} />
-              </Field>
-            </div>
-          ) : (
-            // second step, shown when the account has two-factor sign-in
-            <div className="stack">
-              <Field label="Code from your authenticator app" hint="Lost your phone? Enter one of your recovery codes instead.">
-                <input className="input" name="code" autoComplete="one-time-code" inputMode="numeric" placeholder="123456" maxLength={12} autoFocus value={f.code} onChange={set('code')} />
-              </Field>
-              <a className="small" href="#" onClick={(e) => { e.preventDefault(); setStep('creds'); setF({ ...f, code: '' }); setError(''); }}>← Use a different account</a>
-            </div>
-          )}
-          {error ? <div className="error-box">{error}</div> : null}
-          <button className="btn primary block" type="submit" disabled={busy}>{mode === 'login' ? 'Log in' : 'Create account'}</button>
-        </form>
-        {mode === 'login' && signup ? <p className="small muted" style={{ marginTop: 16 }}>No account? <Link href="/signup">Sign up</Link></p> : null}
-        {mode === 'signup' ? <p className="small muted" style={{ marginTop: 16 }}>Have an account? <Link href="/login">Log in</Link></p> : null}
+    <div className={AUTH}>
+      <div className={AUTH_CARD}>
+        <Brand link={false} className={BRAND} />
+        <p className={LEAD}>{TITLES[mode]}</p>
+        {insecure ? <p className={noticeSmall}>This connection isn't encrypted (no HTTPS). Your password and files can be read by others on the network.</p> : null}
+        {ssoButtons.length ? (
+          <div className="flex flex-col gap-3">
+            {ssoButtons.map((p) => <a key={p.id} className={buttonVariants({ block: true })} href={`/api/sso/${encodeURIComponent(p.id)}/start`}><LogIn />{`Continue with ${p.name}`}</a>)}
+          </div>
+        ) : null}
+        {ssoButtons.length && showForm ? <div className="my-3 flex items-center gap-3 text-sm text-fg-3 before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">or</div> : null}
+        {!showForm ? (
+          <>
+            {error ? <div className={cn(errorBox, 'mt-4')}>{error}</div> : null}
+            <p className="mt-4 text-sm"><a href="#" onClick={(e) => { e.preventDefault(); setShowForm(true); }}>Administrator sign-in with a password</a></p>
+          </>
+        ) : (
+          <form className="flex flex-col gap-3" onSubmit={submit}>
+            {step === 'creds' ? (
+              <div className="flex flex-col gap-3">
+                <Field label={mode === 'login' ? 'Username or email' : 'Username'}>
+                  <Input name="username" autoComplete="username" required autoFocus value={f.username} onChange={set('username')} />
+                </Field>
+                {mode !== 'login' ? (
+                  <>
+                    <Field label="Display name"><Input name="display_name" autoComplete="name" placeholder="Optional" value={f.display_name} onChange={set('display_name')} /></Field>
+                    <Field label="Email"><Input type="email" name="email" autoComplete="email" placeholder="Optional" value={f.email} onChange={set('email')} /></Field>
+                  </>
+                ) : null}
+                <Field label="Password">
+                  <Input type="password" name="password" required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password} onChange={set('password')} />
+                </Field>
+              </div>
+            ) : (
+              // second step, shown when the account has two-factor sign-in
+              <div className="flex flex-col gap-3">
+                <Field label="Code from your authenticator app" hint="Lost your phone? Enter one of your recovery codes instead.">
+                  <Input name="code" autoComplete="one-time-code" inputMode="numeric" placeholder="123456" maxLength={12} autoFocus value={f.code} onChange={set('code')} />
+                </Field>
+                <a className="text-sm" href="#" onClick={(e) => { e.preventDefault(); setStep('creds'); setF({ ...f, code: '' }); setError(''); }}>← Use a different account</a>
+              </div>
+            )}
+            {error ? <div className={errorBox}>{error}</div> : null}
+            <Button variant="primary" block type="submit" disabled={busy}>{mode === 'login' ? 'Log in' : 'Create account'}</Button>
+          </form>
+        )}
+        {mode === 'login' && step === 'creds' ? (
+          <p className="mt-4 text-sm">
+            <a href="#" className="inline-flex items-center gap-1.5" onClick={(e) => { e.preventDefault(); setDeviceCode(''); setError(''); }}>
+              <MonitorSmartphone className="size-4" />Use a code from another device
+            </a>
+          </p>
+        ) : null}
+        {mode === 'login' && signup ? <p className="mt-4 text-sm text-fg-2">No account? <Link href="/signup">Sign up</Link></p> : null}
+        {mode === 'signup' ? <p className="mt-4 text-sm text-fg-2">Have an account? <Link href="/login">Log in</Link></p> : null}
       </div>
     </div>
   );
@@ -99,18 +166,18 @@ export function ForcedPasswordPage() {
   }
 
   return (
-    <div className="auth">
-      <div className="card">
-        <Brand link={false} />
-        <p className="lead">Your password was reset. Choose a new one to continue.</p>
-        <form className="stack" onSubmit={submit}>
-          <Field label="Current (temporary) password"><input className="input" type="password" autoComplete="current-password" required autoFocus value={cur} onChange={(e) => setCur(e.target.value)} /></Field>
-          <Field label="New password"><input className="input" type="password" autoComplete="new-password" required value={nw} onChange={(e) => setNw(e.target.value)} /></Field>
-          <Field label="Repeat new password"><input className="input" type="password" autoComplete="new-password" required value={nw2} onChange={(e) => setNw2(e.target.value)} /></Field>
-          {error ? <div className="error-box">{error}</div> : null}
-          <button className="btn primary block" type="submit">Save and continue</button>
+    <div className={AUTH}>
+      <div className={AUTH_CARD}>
+        <Brand link={false} className={BRAND} />
+        <p className={LEAD}>Your password was reset. Choose a new one to continue.</p>
+        <form className="flex flex-col gap-3" onSubmit={submit}>
+          <Field label="Current (temporary) password"><Input type="password" autoComplete="current-password" required autoFocus value={cur} onChange={(e) => setCur(e.target.value)} /></Field>
+          <Field label="New password"><Input type="password" autoComplete="new-password" required value={nw} onChange={(e) => setNw(e.target.value)} /></Field>
+          <Field label="Repeat new password"><Input type="password" autoComplete="new-password" required value={nw2} onChange={(e) => setNw2(e.target.value)} /></Field>
+          {error ? <div className={errorBox}>{error}</div> : null}
+          <Button variant="primary" block type="submit">Save and continue</Button>
         </form>
-        <p className="small" style={{ marginTop: 16 }}><a href="#" onClick={(e) => { e.preventDefault(); void logout(); }}>Log out</a></p>
+        <p className="mt-4 text-sm"><a href="#" onClick={(e) => { e.preventDefault(); void logout(); }}>Log out</a></p>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 // Minimal QR code encoder (ISO/IEC 18004): byte mode, versions 1–40,
 // error correction L/M/Q/H. Runs in the browser, so links never leave the page.
 
-export type EccLevel = 'L' | 'M' | 'Q' | 'H';
+type EccLevel = 'L' | 'M' | 'Q' | 'H';
 const ECL: Record<EccLevel, number> = { L: 0, M: 1, Q: 2, H: 3 };
 const FORMAT_BITS = [1, 0, 3, 2]; // L, M, Q, H
 
@@ -215,7 +215,7 @@ function penalty(m: boolean[][]): number {
 }
 
 // qrMatrix returns rows of booleans (true = dark), without the quiet zone.
-export function qrMatrix(text: string, level: EccLevel = 'M'): boolean[][] {
+function qrMatrix(text: string, level: EccLevel = 'M'): boolean[][] {
   const e = ECL[level] ?? 1;
   const bytes = [...new TextEncoder().encode(text)];
   let ver = 1;

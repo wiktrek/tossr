@@ -1,13 +1,7 @@
 package server
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
-	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,50 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"tossr/internal/encryption"
 	"tossr/internal/totp"
 )
 
 // Two-factor sign-in with time-based one-time codes (see package totp). Secrets are
-// stored encrypted with a key derived from the master key. Ten single-use
+// stored sealed with a key derived from the master key. Ten single-use
 // recovery codes are issued when it's turned on.
 
-func (a *App) totpAEAD() (cipher.AEAD, error) {
-	m := hmac.New(sha256.New, a.masterKey)
-	m.Write([]byte("tossr/totp/v1"))
-	block, err := aes.NewCipher(m.Sum(nil))
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
-}
-
-func (a *App) sealSecret(secret []byte, userID string) (string, error) {
-	aead, err := a.totpAEAD()
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, secret, []byte(userID))), nil
-}
-
-func (a *App) openSecret(sealed, userID string) ([]byte, error) {
-	b, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil {
-		return nil, err
-	}
-	aead, err := a.totpAEAD()
-	if err != nil {
-		return nil, err
-	}
-	if len(b) < aead.NonceSize() {
-		return nil, encryption.ErrCorrupt
-	}
-	return aead.Open(nil, b[:aead.NonceSize()], b[aead.NonceSize():], []byte(userID))
-}
+const totpPurpose = "tossr/totp/v1"
 
 func newRecoveryCodes() (plain []string, hashed string) {
 	hashes := make([]string, 0, 10)
@@ -81,7 +39,7 @@ func (a *App) checkSecondFactor(r *http.Request, userID, code string) error {
 	}
 	code = totp.Normalize(code)
 	if len(code) == totp.Digits {
-		secret, err := a.openSecret(sealed, userID)
+		secret, err := a.unseal(totpPurpose, sealed, userID)
 		if err != nil {
 			return errors.New("two-factor secret can't be decrypted (was the encryption key changed?)")
 		}
@@ -126,7 +84,7 @@ func (a *App) handleTOTPSetup(w http.ResponseWriter, r *http.Request, u *User) e
 	if _, err := rand.Read(secret); err != nil {
 		return err
 	}
-	sealed, err := a.sealSecret(secret, u.ID)
+	sealed, err := a.seal(totpPurpose, secret, u.ID)
 	if err != nil {
 		return err
 	}
@@ -158,7 +116,7 @@ func (a *App) handleTOTPEnable(w http.ResponseWriter, r *http.Request, u *User) 
 	if pending == "" {
 		return errf(400, "start the setup again")
 	}
-	secret, err := a.openSecret(pending, u.ID)
+	secret, err := a.unseal(totpPurpose, pending, u.ID)
 	if err != nil {
 		return err
 	}
@@ -175,10 +133,14 @@ func (a *App) handleTOTPEnable(w http.ResponseWriter, r *http.Request, u *User) 
 	return writeJSON(w, 200, map[string]any{"recovery_codes": plain})
 }
 
+// confirmPassword checks the user's current password before a sensitive change.
 func (a *App) confirmPassword(u *User, password string) error {
 	var hash string
 	if err := a.db.QueryRow(`SELECT password_hash FROM users WHERE id=?`, u.ID).Scan(&hash); err != nil {
 		return err
+	}
+	if hash == "" {
+		return errf(400, "set a password in Settings first")
 	}
 	if !checkPassword(hash, password) {
 		return errf(400, "the password is wrong")
@@ -241,13 +203,4 @@ func (a *App) handleAdminTOTPReset(w http.ResponseWriter, r *http.Request, me *U
 	}
 	a.logEvent(r, Event{Actor: me.ID, Owner: u.ID, Kind: "totp_reset", Target: u.Username})
 	return writeJSON(w, 200, map[string]any{"ok": true})
-}
-
-func userIDByName(q querier, name string) (string, error) {
-	var id string
-	err := q.QueryRow(`SELECT id FROM users WHERE username=?`, name).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", errors.New("no such user")
-	}
-	return id, err
 }

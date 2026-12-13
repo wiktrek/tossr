@@ -90,7 +90,8 @@ func checkPassword(hash, pw string) bool {
 	return hash != "" && bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil
 }
 
-// signedKey produces a short-lived key proving a share password was entered.
+// signKey produces a short-lived HMAC proof for subject, such as an entered
+// share password or a single sign-on attempt started in this browser.
 func (a *App) signKey(subject string, ttl time.Duration) string {
 	exp := strconv.FormatInt(time.Now().Add(ttl).Unix(), 36)
 	m := hmac.New(sha256.New, a.secret)

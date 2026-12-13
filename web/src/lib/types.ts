@@ -22,6 +22,7 @@ export interface User {
   totp_enabled?: boolean;
   recovery_left?: number;
   strip_metadata?: boolean;
+  has_password?: boolean;
 }
 
 export interface AdminUser extends User {
@@ -43,6 +44,43 @@ export interface Status {
   version: string;
   activity_keep: number;
   activity_unit: ActivityUnit;
+  sso?: SSOButton[];
+  password_login?: boolean;
+}
+
+export interface SSOButton {
+  id: string;
+  name: string;
+}
+
+export interface SSOProvider extends SSOButton {
+  issuer: string;
+  client_id: string;
+  client_secret?: string; // only sent when changed
+  has_secret?: boolean;
+  scopes: string;
+  auto_create: boolean;
+  link_by_email: boolean;
+  allowed_domains: string;
+}
+
+export interface SSOSettings {
+  providers: SSOProvider[];
+  disable_password_login: boolean;
+}
+
+export interface SSOResponse {
+  settings: SSOSettings;
+  callback_url: string;
+}
+
+export interface Identity {
+  id: string;
+  provider: string;
+  provider_name: string;
+  email: string;
+  created_at: number;
+  last_used_at: number;
 }
 
 export interface Folder {

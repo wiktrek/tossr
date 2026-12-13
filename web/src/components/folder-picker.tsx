@@ -3,12 +3,12 @@ import { Folder, HardDrive } from 'lucide-react';
 import { useState } from 'react';
 import { queries } from '@/lib/query';
 import type { Folder as FolderT } from '@/lib/types';
-import { cn } from '@/lib/utils';
 import { openDialog, Modal } from './dialogs';
+import { buttonVariants } from './ui/button';
 
 function FolderTree({ exclude, selected, onSelect }: { exclude: string | null; selected: string; onSelect: (id: string) => void }) {
   const { data: tree } = useQuery(queries.tree());
-  if (!tree) return <p className="muted">Loading…</p>;
+  if (!tree) return <p className="text-fg-2">Loading…</p>;
   const children: Record<string, FolderT[]> = {};
   for (const f of tree) (children[f.parent_id] ||= []).push(f);
   const rows: { id: string; name: string; depth: number }[] = [{ id: '', name: 'Files (root)', depth: 0 }];
@@ -21,13 +21,14 @@ function FolderTree({ exclude, selected, onSelect }: { exclude: string | null; s
   };
   walk('', 1);
   return (
-    <div style={{ maxHeight: '50vh', overflow: 'auto', margin: '0 -6px' }}>
+    <div className="-mx-1.5 max-h-[50vh] overflow-auto">
       {rows.map((r) => {
         const Ic = r.id ? Folder : HardDrive;
         return (
           <button
-            key={r.id} type="button" className={cn('btn ghost block', r.id === selected && 'picked')}
-            style={{ justifyContent: 'flex-start', paddingLeft: 10 + r.depth * 18, fontWeight: 500 }}
+            key={r.id} type="button"
+            className={buttonVariants({ variant: r.id === selected ? 'picked' : 'ghost', block: true, className: 'justify-start!' })}
+            style={{ paddingLeft: 10 + r.depth * 18 }}
             onClick={() => onSelect(r.id)}
           >
             <Ic />{r.name}

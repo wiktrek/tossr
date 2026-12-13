@@ -207,6 +207,25 @@ var migrations = []string{
 	ALTER TABLE users ADD COLUMN strip_metadata INTEGER NOT NULL DEFAULT 0;`,
 	// 10: share links can opt out of logging each download
 	`ALTER TABLE shares ADD COLUMN log_downloads INTEGER NOT NULL DEFAULT 1;`,
+	// 11: single sign-on: accounts at identity providers linked to users
+	`CREATE TABLE identities (
+		id           TEXT PRIMARY KEY,
+		user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		provider     TEXT NOT NULL,
+		subject      TEXT NOT NULL,
+		email        TEXT NOT NULL DEFAULT '',
+		created_at   INTEGER NOT NULL,
+		last_used_at INTEGER NOT NULL DEFAULT 0,
+		UNIQUE(provider, subject),
+		UNIQUE(user_id, provider)
+	);`,
+	// 12: one-time codes made on a signed-in device to sign in on another
+	`CREATE TABLE login_codes (
+		code_hash  TEXT PRIMARY KEY,
+		user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		expires_at INTEGER NOT NULL,
+		created_at INTEGER NOT NULL
+	);`,
 }
 
 func migrate(db *sql.DB) error {

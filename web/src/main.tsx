@@ -22,6 +22,6 @@ loadStatus().then(
     </StrictMode>,
   ),
   (e) => root.render(
-    <div className="auth"><div className="card"><h2>Can’t reach the server</h2><p className="muted">{errorMessage(e)}</p></div></div>,
+    <div className="grid min-h-screen place-items-center p-5"><div className="w-full max-w-[360px] rounded-md border bg-surface p-6"><h2>Can’t reach the server</h2><p className="text-fg-2">{errorMessage(e)}</p></div></div>,
   ),
 );

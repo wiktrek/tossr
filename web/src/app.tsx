@@ -68,7 +68,7 @@ function Routed() {
   }
   return (
     <Shell path={path}>
-      <Suspense fallback={<div className="page-loading" />}>{content}</Suspense>
+      <Suspense fallback={<div className="min-h-[50vh]" />}>{content}</Suspense>
     </Shell>
   );
 }

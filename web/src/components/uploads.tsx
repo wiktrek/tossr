@@ -6,7 +6,8 @@ import { getState, publicUpload } from '@/lib/store';
 import type { UploadSlot } from '@/lib/types';
 import { pool, uploadToSlot, type PickedFile } from '@/lib/upload';
 import { cn } from '@/lib/utils';
-import { fail } from './common';
+import { fail, Progress } from './common';
+import { Button } from './ui/button';
 
 // Uploads by the signed-in user, shown in a floating panel. Lives outside React
 // so uploads keep running while the user moves between pages.
@@ -120,24 +121,28 @@ export function UploadPanel() {
   const running = items.filter(active).length;
   const done = items.filter((i) => i.status === 'done').length;
   return (
-    <div ref={ref} className={cn('upanel', collapsed && 'collapsed')}>
-      <div className="upanel-head">
-        <span className="grow">{running ? `Uploading ${running} file${running > 1 ? 's' : ''}…` : `${done} upload${done !== 1 ? 's' : ''} complete`}</span>
-        <button className="btn ghost icon sm" title="Collapse" onClick={() => uploads.toggle()}><ChevronDown /></button>
-        {running ? null : <button className="btn ghost icon sm" title="Close" onClick={() => uploads.clear()}><X /></button>}
+    <div
+      ref={ref}
+      className="fixed right-4 bottom-4 z-60 w-[min(360px,calc(100vw-32px))] overflow-hidden rounded-md border border-border-strong bg-surface shadow-[0_6px_24px_rgba(0,0,0,.16)]"
+    >
+      <div className={cn('flex items-center gap-1 py-1.5 pr-1.5 pl-3 text-md font-medium', !collapsed && 'border-b')}>
+        <span className="min-w-0 flex-1">{running ? `Uploading ${running} file${running > 1 ? 's' : ''}…` : `${done} upload${done !== 1 ? 's' : ''} complete`}</span>
+        <Button variant="ghost" size="icon-sm" title="Collapse" onClick={() => uploads.toggle()}><ChevronDown /></Button>
+        {running ? null : <Button variant="ghost" size="icon-sm" title="Close" onClick={() => uploads.clear()}><X /></Button>}
       </div>
-      <div className="upanel-list">
+      <div className={cn('max-h-[300px] overflow-auto', collapsed && 'hidden')}>
         {items.map((it) => {
           const pct = it.file.size ? Math.round((it.loaded / it.file.size) * 100) : it.status === 'done' ? 100 : 0;
           const st = { queued: 'Waiting', uploading: `${pct}%`, done: 'Done', error: it.error || 'Failed', cancelled: 'Cancelled' }[it.status];
+          const fill = it.status === 'done' ? 'bg-ok' : it.status === 'error' ? 'bg-danger' : 'bg-brand';
           return (
-            <div key={it.id} className={`uitem ${it.status}`}>
-              <div className="top">
-                <span className="grow ellipsis" title={it.name}>{it.name}</span>
-                <span className="st">{st}</span>
-                {active(it) ? <button className="btn ghost icon sm" title="Cancel" onClick={() => uploads.cancel(it)}><X /></button> : null}
+            <div key={it.id} className="border-b px-3 py-[7px] last:border-b-0">
+              <div className="flex items-center gap-2 text-md">
+                <span className="min-w-0 flex-1 truncate" title={it.name}>{it.name}</span>
+                <span className={cn('text-xs whitespace-nowrap', it.status === 'error' ? 'text-danger' : 'text-fg-3')}>{st}</span>
+                {active(it) ? <Button variant="ghost" size="icon-sm" title="Cancel" onClick={() => uploads.cancel(it)}><X /></Button> : null}
               </div>
-              <div className="bar"><div style={{ width: `${it.status === 'done' ? 100 : pct}%` }} /></div>
+              <Progress pct={it.status === 'done' ? 100 : pct} className="mt-[5px] h-0.5" fill={fill} />
             </div>
           );
         })}

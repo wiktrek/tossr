@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from 'react';
-import type { ActivityUnit, Perm, Status, User } from './types';
+import type { ActivityUnit, Perm, SSOButton, Status, User } from './types';
 
 // Server status (signed-in user and server-wide settings), shared by the whole app.
-export interface AppState {
+interface AppState {
   appName: string;
   user: User | null;
   setupNeeded: boolean;
@@ -12,10 +12,12 @@ export interface AppState {
   parallelUploads: number;
   version: string;
   activityKeep: { n: number; unit: ActivityUnit };
+  sso: SSOButton[];
+  passwordLogin: boolean;
 }
 
 let state: AppState = {
-  appName: document.title || 'tossr', user: null, setupNeeded: false, signup: false, baseURL: '', chunkSize: 8 << 20, parallelUploads: 3, version: '', activityKeep: { n: 90, unit: 'day' },
+  appName: document.title || 'tossr', user: null, setupNeeded: false, signup: false, baseURL: '', chunkSize: 8 << 20, parallelUploads: 3, version: '', activityKeep: { n: 90, unit: 'day' }, sso: [], passwordLogin: true,
 };
 const listeners = new Set<() => void>();
 
@@ -34,6 +36,7 @@ export function applyStatus(s: Status) {
   setState({
     appName: s.app_name || 'tossr', user: s.user, setupNeeded: s.setup_needed, signup: s.signup, baseURL: s.base_url,
     chunkSize: s.chunk_size, parallelUploads: s.parallel_uploads || 3, version: s.version, activityKeep: { n: s.activity_keep || 90, unit: s.activity_unit || 'day' },
+    sso: s.sso || [], passwordLogin: s.password_login ?? true,
   });
 }
 

@@ -7,6 +7,9 @@ import { keys } from '@/lib/query';
 import { useAppState } from '@/lib/store';
 import type { ActivityEvent } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/input';
+import { card, hideSm, numCell, pageHead, table } from '@/lib/styles';
 
 // one line describing an event; the account it concerns is shown separately in the admin view
 export function eventText(e: ActivityEvent): string {
@@ -14,10 +17,12 @@ export function eventText(e: ActivityEvent): string {
   const t = e.target;
   const via = d.via ? ` over ${d.via}` : '';
   switch (e.kind) {
-    case 'login': return d.agent ? `Signed in (${d.agent})` : 'Signed in';
+    case 'login': return `Signed in${d.via ? ` with ${d.via}` : ''}${d.agent ? ` (${d.agent})` : ''}`;
     case 'login_failed': return d.reason === 'disabled' ? 'Sign-in refused: account disabled'
       : d.reason === 'totp' ? 'Failed sign-in: wrong two-factor code' : 'Failed sign-in: wrong password';
-    case 'signup': return 'Created an account';
+    case 'signup': return `Created an account${d.via ? ` with ${d.via}` : ''}`;
+    case 'sso_linked': return `Linked a ${t} account${d.email ? ` (${d.email})` : ''}`;
+    case 'sso_unlinked': return `Removed the linked ${t} account`;
     case 'password_changed': return 'Changed password';
     case 'session_revoked': return 'Signed out a device';
     case 'user_created': return `Created user ${t}`;
@@ -25,7 +30,7 @@ export function eventText(e: ActivityEvent): string {
     case 'user_deleted': return `Deleted user ${t} and ${plural(d.files || 0, 'file')}`;
     case 'password_reset': return `Reset the password of ${t}`;
     case 'sessions_revoked': return `Signed out ${e.owner || 'a user'} on ${plural(d.count || 0, 'device')}`;
-    case 'settings_updated': return 'Changed server settings';
+    case 'settings_updated': return d.section === 'sso' ? 'Changed single sign-on settings' : 'Changed server settings';
     case 'backup_settings_updated': return d.schedule === 'off' ? 'Turned off automatic backups' : `Set backups to run ${d.schedule === 'weekly' ? 'every week' : 'every day'}`;
     case 'backup_created': return `${d.auto ? 'Scheduled backup' : 'Backup'} saved: ${t} (${fmtSize(d.size || 0)})`;
     case 'backup_failed': return `${d.auto ? 'Scheduled backup' : 'Backup'} failed: ${d.error || 'unknown error'}`;
@@ -53,8 +58,8 @@ export function eventText(e: ActivityEvent): string {
     case 'folder_created': return `Created folder ${t}${via}`;
     case 'file_renamed': case 'folder_renamed': return `Renamed ${d.from_name || 'an item'} to ${t}${via}`;
     case 'file_moved': case 'folder_moved': return `Moved ${d.from_name ? `${d.from_name} (now ${t})` : t} to ${d.to || 'another folder'}${via}`;
-    case 'file_deleted': return `Deleted ${t}${d.via ? ` over ${d.via}` : ''}`;
-    case 'folder_deleted': return `Deleted folder ${t} with ${plural(d.files || 0, 'file')}${d.via ? ` over ${d.via}` : ''}`;
+    case 'file_deleted': return `Deleted ${t}${via}`;
+    case 'folder_deleted': return `Deleted folder ${t} with ${plural(d.files || 0, 'file')}${via}`;
     case 'totp_enabled': return 'Turned on two-factor sign-in';
     case 'totp_disabled': return 'Turned off two-factor sign-in';
     case 'totp_reset': return `Turned off two-factor sign-in for ${t}`;
@@ -96,33 +101,33 @@ export function ActivityView({ endpoint, admin = false }: { endpoint: string; ad
   const events = q.data?.pages.flat() ?? [];
   const who = (e: ActivityEvent) => e.actor || (e.actor_id ? 'deleted user' : 'visitor');
   return (
-    <div className="stack">
-      <div className="row">
-        <select className="input" style={{ width: 'auto' }} value={kind} onChange={(e) => setKind(e.target.value)}>
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        <Select auto value={kind} onChange={(e) => setKind(e.target.value)}>
           {FILTERS.filter(([k]) => admin || k !== 'user').map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
-        <span className="grow" />
-        <span className="small faint">{`Kept for ${plural(activityKeep.n, activityKeep.unit)}`}</span>
+        </Select>
+        <span className="min-w-0 flex-1" />
+        <span className="text-sm text-fg-3">{`Kept for ${plural(activityKeep.n, activityKeep.unit)}`}</span>
       </div>
-      <div className="card">
-        <table className="table">
+      <div className={card}>
+        <table className={table}>
           <thead>
             <tr>
-              <th className="num">When</th>
-              {admin ? <th className="hide-sm">By</th> : null}
+              <th className={numCell}>When</th>
+              {admin ? <th className={hideSm}>By</th> : null}
               <th>What</th>
-              {admin ? <th className="hide-sm">Account</th> : null}
-              <th className="hide-sm">Address</th>
+              {admin ? <th className={hideSm}>Account</th> : null}
+              <th className={hideSm}>Address</th>
             </tr>
           </thead>
           <tbody>
             {events.map((e) => (
-              <tr key={e.id} className={cn(e.kind.endsWith('_failed') && 'warn-row')}>
-                <td className="num" title={fmtDate(e.at)}>{timeAgo(e.at)}</td>
-                {admin ? <td className="hide-sm">{who(e)}</td> : null}
-                <td className="what">{eventText(e)}</td>
-                {admin ? <td className="hide-sm muted">{e.owner && e.owner !== e.actor ? e.owner : ''}</td> : null}
-                <td className="hide-sm mono faint">{e.ip}</td>
+              <tr key={e.id}>
+                <td className={numCell} title={fmtDate(e.at)}>{timeAgo(e.at)}</td>
+                {admin ? <td className={hideSm}>{who(e)}</td> : null}
+                <td className={cn(e.kind.endsWith('_failed') && 'text-warn')}>{eventText(e)}</td>
+                {admin ? <td className={cn(hideSm, 'text-fg-2')}>{e.owner && e.owner !== e.actor ? e.owner : ''}</td> : null}
+                <td className={cn(hideSm, 'font-mono text-sm text-fg-3')}>{e.ip}</td>
               </tr>
             ))}
             {q.isError ? <tr><td colSpan={5}><Empty><p>{q.error.message}</p></Empty></td></tr> : null}
@@ -130,7 +135,7 @@ export function ActivityView({ endpoint, admin = false }: { endpoint: string; ad
           </tbody>
         </table>
       </div>
-      {q.hasNextPage ? <div><button className="btn" type="button" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>Load older</button></div> : null}
+      {q.hasNextPage ? <div><Button type="button" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>Load older</Button></div> : null}
     </div>
   );
 }
@@ -139,7 +144,7 @@ export function ActivityPage() {
   useTitle('Activity');
   return (
     <>
-      <div className="page-head"><h1>Activity</h1></div>
+      <div className={pageHead}><h1>Activity</h1></div>
       <ActivityView endpoint="/api/activity" />
     </>
   );

@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/tls"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -246,4 +247,13 @@ func healthcheck() int {
 		return 1
 	}
 	return 0
+}
+
+func userIDByName(q querier, name string) (string, error) {
+	var id string
+	err := q.QueryRow(`SELECT id FROM users WHERE username=?`, name).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errors.New("no such user")
+	}
+	return id, err
 }

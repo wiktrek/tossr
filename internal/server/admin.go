@@ -35,16 +35,17 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request, _ *User) 
 	}
 	defer rows.Close()
 	out := []*adminUser{}
+	var total int64
 	for rows.Next() {
 		au := &adminUser{}
 		if au.User, err = scanUser(rows, &au.Used, &au.Files, &au.Drops, &au.Shares, &au.Sessions); err != nil {
 			return err
 		}
 		out = append(out, au)
+		total += au.Used
 	}
-	var total int64
-	for _, u := range out {
-		total += u.Used
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	return writeJSON(w, 200, map[string]any{"users": out, "settings": a.settings(), "storage": a.storageInfo(), "total_used": total})
 }
@@ -122,14 +123,7 @@ func (a *App) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request, me *
 		}
 		u.Username = *body.Username
 	}
-	dn, email := u.DisplayName, u.Email
-	if body.DisplayName != nil {
-		dn = *body.DisplayName
-	}
-	if body.Email != nil {
-		email = *body.Email
-	}
-	if u.DisplayName, u.Email, err = normalizeProfile(dn, email); err != nil {
+	if err := patchProfile(u, body.DisplayName, body.Email); err != nil {
 		return err
 	}
 	if body.MustChangePassword != nil {
@@ -298,6 +292,7 @@ func (a *App) cleanup() {
 		}
 	}
 	exec(`DELETE FROM sessions WHERE expires_at < ?`, now())
+	exec(`DELETE FROM login_codes WHERE expires_at < ?`, now())
 	exec(`DELETE FROM events WHERE at < ?`, a.settings().activityCutoff(time.Now()))
 	exec(`DELETE FROM uploads WHERE created_at < ?`, day-6*24*3600) // abandoned for a week
 	// empty, abandoned drop submissions free up their slot (and their empty folder)

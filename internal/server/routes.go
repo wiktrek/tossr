@@ -173,6 +173,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/login", a.h(a.handleLogin))
 	m.HandleFunc("POST /api/signup", a.h(a.handleSignup))
 	m.HandleFunc("POST /api/logout", a.h(a.handleLogout))
+	m.HandleFunc("POST /api/login/code", a.h(a.handleCodeLogin))
+	m.HandleFunc("POST /api/me/login-codes", a.authed(a.handleCreateLoginCode))
+	m.HandleFunc("DELETE /api/me/login-codes", a.authed(a.handleCancelLoginCodes))
 	m.HandleFunc("POST /api/me/password", a.authedOpts(a.handleChangePassword, true))
 	m.HandleFunc("PATCH /api/me", a.authed(a.handleUpdateMe))
 	m.HandleFunc("GET /api/me/sessions", a.authed(a.handleMySessions))
@@ -185,6 +188,13 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/me/app-passwords", a.authed(a.handleListAppPasswords))
 	m.HandleFunc("POST /api/me/app-passwords", a.authed(a.handleCreateAppPassword))
 	m.HandleFunc("DELETE /api/me/app-passwords/{id}", a.authed(a.handleDeleteAppPassword))
+	m.HandleFunc("GET /api/me/identities", a.authed(a.handleListIdentities))
+	m.HandleFunc("DELETE /api/me/identities/{id}", a.authed(a.handleUnlinkIdentity))
+	m.HandleFunc("POST /api/me/sso/{id}", a.authed(a.handleSSOLink))
+
+	// single sign-on: browser navigations, they answer with redirects
+	m.HandleFunc("GET /api/sso/{id}/start", a.handleSSOStart)
+	m.HandleFunc("GET /api/sso/{id}/callback", a.handleSSOCallback)
 
 	// files
 	m.HandleFunc("GET /api/folders/{id}", a.authed(a.handleListFolder))
@@ -231,6 +241,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/admin/users/{id}/totp-reset", a.admin(a.handleAdminTOTPReset))
 	m.HandleFunc("GET /api/admin/settings", a.admin(a.handleGetSettings))
 	m.HandleFunc("PUT /api/admin/settings", a.admin(a.handlePutSettings))
+	m.HandleFunc("GET /api/admin/sso", a.admin(a.handleGetSSO))
+	m.HandleFunc("PUT /api/admin/sso", a.admin(a.handlePutSSO))
 	m.HandleFunc("GET /api/admin/activity", a.admin(a.handleAdminActivity))
 	m.HandleFunc("GET /api/admin/security", a.admin(a.handleSecurity))
 	m.HandleFunc("GET /api/admin/backups", a.admin(a.handleBackups))

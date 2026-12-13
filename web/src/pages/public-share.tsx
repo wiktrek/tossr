@@ -1,14 +1,19 @@
 import { Download, Eye, Folder, Lock } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { fail, FileIcon, FileThumb, FolderIcon, PrivacyNote, toast, useTitle } from '@/components/common';
-import { previewDialog } from '@/components/preview';
+import { fail, FileIcon, FileThumb, FolderIcon, PrivacyNote, Progress, toast, useTitle } from '@/components/common';
+import { PREVIEW_BOX, previewDialog } from '@/components/preview';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { fmtSize, plural, previewKind, timeLeft } from '@/lib/format';
 import { publicUpload } from '@/lib/store';
 import type { FileItem, Privacy, UploadSlot } from '@/lib/types';
 import { filesFromDrop, pickFiles, pool, uploadToSlot, type PickedFile } from '@/lib/upload';
+import { errorBox, pageLoading } from '@/lib/styles';
 import { cn } from '@/lib/utils';
-import { PublicFrame } from './public-drop';
+import { DROPZONE_TITLE, dropzone, FROM, PFILE, PUBLIC_CARD, PublicFrame } from './public-drop';
+
+const BIG_BUTTON = buttonVariants({ variant: 'primary', size: 'lg', block: true });
 
 interface ShareInfo {
   name: string;
@@ -52,8 +57,8 @@ export function PublicSharePage({ token }: { token: string }) {
     return () => { live = false; };
   }, [t, q, round]);
 
-  if (load.kind === 'loading') return <PublicFrame><div className="card public-card page-loading" /></PublicFrame>;
-  if (load.kind === 'error') return <PublicFrame><div className="card public-card"><h1>Link unavailable</h1><p className="from">{load.message}</p></div></PublicFrame>;
+  if (load.kind === 'loading') return <PublicFrame><div className={cn(PUBLIC_CARD, pageLoading)} /></PublicFrame>;
+  if (load.kind === 'error') return <PublicFrame><div className={PUBLIC_CARD}><h1>Link unavailable</h1><p className={FROM}>{load.message}</p></div></PublicFrame>;
   if (load.kind === 'locked') {
     return (
       <PublicFrame>
@@ -74,37 +79,37 @@ export function PublicSharePage({ token }: { token: string }) {
 
   return (
     <PublicFrame>
-      <div className="card public-card">
-        <div className="row">
+      <div className={PUBLIC_CARD}>
+        <div className="flex items-center gap-2">
           {single ? <FileIcon name={single.name} mime={single.mime} /> : <FolderIcon icon={Folder} />}
-          <h1 className="grow" style={{ wordBreak: 'break-word' }}>{info.name}</h1>
+          <h1 className="min-w-0 flex-1 break-words">{info.name}</h1>
         </div>
-        <p className="from">{meta.join(' · ')}</p>
+        <p className={FROM}>{meta.join(' · ')}</p>
         {info.allow_upload ? <ShareUploader t={t} q={q} info={info} done={() => setRound(round + 1)} /> : null}
         {single && previewKind(single) === 'image' ? (
-          <div className="preview-box" style={{ marginTop: 18 }}><img src={fileUrl(single) + (q ? '&' : '?') + 'inline=1'} alt={single.name} /></div>
+          <div className={cn(PREVIEW_BOX, 'mt-[18px]')}><img className="max-h-[72vh] max-w-full" src={fileUrl(single) + (q ? '&' : '?') + 'inline=1'} alt={single.name} /></div>
         ) : null}
-        <div className="stack" style={{ marginTop: 18 }}>
+        <div className="mt-[18px] flex flex-col gap-3">
           {single ? (
-            <a className="btn primary lg block" href={fileUrl(single)}><Download />{`Download · ${fmtSize(single.size)}`}</a>
+            <a className={BIG_BUTTON} href={fileUrl(single)}><Download />{`Download · ${fmtSize(single.size)}`}</a>
           ) : (
             <>
-              {info.files.length > 1 ? <a className="btn primary lg block" href={`/api/p/shares/${t}/zip${q}`}><Download />{`Download all as zip · ${fmtSize(info.total_size)}`}</a> : null}
+              {info.files.length > 1 ? <a className={BIG_BUTTON} href={`/api/p/shares/${t}/zip${q}`}><Download />{`Download all as zip · ${fmtSize(info.total_size)}`}</a> : null}
               {info.files.length ? (
-                <div className="pfiles">
+                <div className="flex flex-col">
                   {info.files.map((f) => (
-                    <div key={f.id} className="pfile">
+                    <div key={f.id} className={PFILE}>
                       <FileThumb file={f} url={`/api/p/shares/${t}/thumbs/${f.id}${q}`} />
-                      <div className="grow" style={{ minWidth: 0 }}>
-                        <div className="label ellipsis" title={f.path || f.name}>{f.path || f.name}</div>
-                        <div className="small faint">{fmtSize(f.size)}</div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate" title={f.path || f.name}>{f.path || f.name}</div>
+                        <div className="text-sm text-fg-3">{fmtSize(f.size)}</div>
                       </div>
-                      {previewKind(f) ? <button className="btn ghost icon sm" title="Preview" onClick={() => previewDialog(f, fileUrl(f))}><Eye /></button> : null}
-                      <a className="btn sm" href={fileUrl(f)}><Download /><span className="hide-sm">Download</span></a>
+                      {previewKind(f) ? <Button variant="ghost" size="icon-sm" title="Preview" onClick={() => previewDialog(f, fileUrl(f))}><Eye /></Button> : null}
+                      <a className={buttonVariants({ size: 'sm' })} href={fileUrl(f)}><Download /><span className="max-md:hidden">Download</span></a>
                     </div>
                   ))}
                 </div>
-              ) : <p className="muted">This folder is empty.</p>}
+              ) : <p className="text-fg-2">This folder is empty.</p>}
             </>
           )}
         </div>
@@ -124,13 +129,13 @@ function Unlock({ t, name, onKey }: { t: string; name?: string; onKey: (k: strin
     } catch (ex) { setError(errorMessage(ex)); }
   }
   return (
-    <div className="card public-card">
-      <div className="row"><FolderIcon icon={Lock} /><h1 className="grow ellipsis">{name || 'Protected'}</h1></div>
-      <p className="from">This link is password-protected.</p>
-      <form className="stack" style={{ marginTop: 18 }} onSubmit={submit}>
-        <input className="input" type="password" placeholder="Password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} />
-        {error ? <div className="error-box">{error}</div> : null}
-        <button className="btn primary lg" type="submit">Unlock</button>
+    <div className={PUBLIC_CARD}>
+      <div className="flex items-center gap-2"><FolderIcon icon={Lock} /><h1 className="min-w-0 flex-1 truncate">{name || 'Protected'}</h1></div>
+      <p className={FROM}>This link is password-protected.</p>
+      <form className="mt-[18px] flex flex-col gap-3" onSubmit={submit}>
+        <Input type="password" placeholder="Password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} />
+        {error ? <div className={errorBox}>{error}</div> : null}
+        <Button variant="primary" size="lg" type="submit">Unlock</Button>
       </form>
     </div>
   );
@@ -174,32 +179,32 @@ function ShareUploader({ t, q, info, done }: { t: string; q: string; info: Share
   const choose = async () => send((await pickFiles()).map((file) => ({ file, path: '' })));
 
   return (
-    <div className="stack" style={{ marginTop: 18, gap: 8 }}>
+    <div className="mt-[18px] flex flex-col gap-2">
       {busy ? null : (
         <div
-          className={cn('dropzone', over && 'over')} tabIndex={0} role="button"
+          className={dropzone(over)} tabIndex={0} role="button"
           onClick={choose}
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void choose(); } }}
           onDragOver={(e) => { e.preventDefault(); setOver(true); }}
           onDragLeave={() => setOver(false)}
           onDrop={async (e) => { e.preventDefault(); setOver(false); void send(await filesFromDrop(e.dataTransfer)); }}
         >
-          <strong>Add files to this folder</strong>
+          <strong className={DROPZONE_TITLE}>Add files to this folder</strong>
           <span>{info.max_file_size ? `Drop them here or click to choose. Up to ${fmtSize(info.max_file_size)} per file.` : 'Drop them here or click to choose.'}</span>
         </div>
       )}
       <PrivacyNote privacy={info.privacy} />
       {busy ? (
-        <div className="stack" style={{ gap: 6 }}>
+        <div className="flex flex-col gap-1.5">
           {failed.length ? (
             <>
-              <div className="error-box">{failed.map((f, i) => <div key={i}>{f}</div>)}</div>
-              <button className="btn" type="button" style={{ alignSelf: 'flex-start' }} onClick={() => { setBusy(null); setFailed([]); done(); }}>Back to the folder</button>
+              <div className={errorBox}>{failed.map((f, i) => <div key={i}>{f}</div>)}</div>
+              <Button className="self-start" type="button" onClick={() => { setBusy(null); setFailed([]); done(); }}>Back to the folder</Button>
             </>
           ) : (
             <>
-              <div className="big-progress"><div style={{ width: `${(busy.loaded / busy.total) * 100}%` }} /></div>
-              <div className="small muted">{`Uploading ${plural(busy.count, 'file')}: ${fmtSize(busy.loaded)} of ${fmtSize(busy.total)}`}</div>
+              <Progress className="h-1 rounded-[2px]" pct={(busy.loaded / busy.total) * 100} />
+              <div className="text-sm text-fg-2">{`Uploading ${plural(busy.count, 'file')}: ${fmtSize(busy.loaded)} of ${fmtSize(busy.total)}`}</div>
             </>
           )}
         </div>

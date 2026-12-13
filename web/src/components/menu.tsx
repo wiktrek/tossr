@@ -1,5 +1,6 @@
 import { EllipsisVertical, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
+import { buttonVariants } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
 // Kept apart from common.tsx so public pages don't load the dropdown code.
@@ -8,14 +9,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 
 export type MenuItem = { icon: LucideIcon; label: string; action: () => unknown; danger?: boolean } | '-' | null | false | undefined;
 
-export function MenuButton({ items }: { items: () => MenuItem[] }) {
+// `className` is added to the trigger, e.g. REVEAL for buttons that show on hover
+export function MenuButton({ items, className }: { items: () => MenuItem[]; className?: string }) {
   const [open, setOpen] = useState(false);
   // build the list only when opened: items can depend on permissions and state
   const list = open ? tidy(items()) : [];
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <button className="btn ghost icon sm" title="More" aria-label="More actions" onClick={(e) => e.stopPropagation()}>
+        <button className={buttonVariants({ variant: 'ghost', size: 'icon-sm', className })} title="More" aria-label="More actions" onClick={(e) => e.stopPropagation()}>
           <EllipsisVertical />
         </button>
       </DropdownMenuTrigger>

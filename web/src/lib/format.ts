@@ -53,7 +53,7 @@ export function fileKind(name: string, mime = ''): FileKind {
   return 'file';
 }
 
-export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'text';
+type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'text';
 
 export function previewKind(f: { name: string; mime?: string }): PreviewKind | null {
   const m = f.mime || '';

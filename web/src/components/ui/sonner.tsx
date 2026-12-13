@@ -33,7 +33,7 @@ function Toaster(props: ToasterProps) {
         '--normal-bg': 'var(--surface)',
         '--normal-text': 'var(--text)',
         '--normal-border': 'var(--border-strong)',
-        '--border-radius': 'var(--radius)',
+        '--border-radius': '6px',
       } as CSSProperties}
       {...props}
     />

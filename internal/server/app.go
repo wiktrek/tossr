@@ -56,9 +56,12 @@ type App struct {
 	secret        []byte
 	masterKey     encryption.Key
 	keyInDataDir  bool
-	loginRL       *rateLimiter
-	accountRL     *rateLimiter
-	webhookClient *http.Client // failed sign-ins per account, from any address
+	loginRL       *rateLimiter // sign-in attempts per address
+	accountRL     *rateLimiter // failed sign-ins per account, from any address
+	webhookClient *http.Client
+	ssoClient     *http.Client
+	ssoCfg        atomic.Pointer[SSOSettings]
+	oidcCache     oidcCache
 	davLocks      davLocks
 	publicRL      *rateLimiter
 	webAssets     map[string]asset
@@ -123,6 +126,7 @@ func newApp(cfg Config) (*App, error) {
 		loginRL:       newRateLimiter(10, 10*time.Minute),
 		accountRL:     newRateLimiter(30, 15*time.Minute),
 		webhookClient: webhook.NewClient(cfg.WebhookLAN),
+		ssoClient:     &http.Client{Timeout: 15 * time.Second},
 		publicRL:      newRateLimiter(60, 10*time.Minute),
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
@@ -147,6 +151,9 @@ func newApp(cfg Config) (*App, error) {
 		return nil, err
 	}
 	if err := a.loadSettings(); err != nil {
+		return nil, err
+	}
+	if err := a.loadSSO(); err != nil {
 		return nil, err
 	}
 	if err := a.loadBackupState(); err != nil {

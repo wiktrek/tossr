@@ -1,6 +1,5 @@
 import type { FormEvent, ReactNode } from 'react';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { cn } from '@/lib/utils';
 
 // The Radix dialog lives in its own chunk, so it stays out of the startup bundle.
 export default function ModalFrame({ title, size, footer, children, onDismiss, onSubmit }: {
@@ -14,7 +13,7 @@ export default function ModalFrame({ title, size, footer, children, onDismiss, o
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onDismiss(); }}>
       <DialogContent
-        className={cn('modal', size)}
+        size={size}
         onOpenAutoFocus={(e) => {
           // focus (and select) the first text field instead of the first button
           const el = e.currentTarget as HTMLElement;
@@ -27,7 +26,7 @@ export default function ModalFrame({ title, size, footer, children, onDismiss, o
       >
         <form method="dialog" onSubmit={onSubmit} className="flex min-h-0 flex-col">
           <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
-          <div className="modal-body">{children}</div>
+          <div className="flex flex-col gap-3.5 px-4 pt-2.5 pb-4">{children}</div>
           {footer && <DialogFooter>{footer}</DialogFooter>}
         </form>
       </DialogContent>

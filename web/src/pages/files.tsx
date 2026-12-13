@@ -1,9 +1,10 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
-  Download, Eye, Folder as FolderI, FolderInput, FolderPlus, FolderUp, LayoutGrid, Link as LinkIcon, List, MapPinOff, Pencil, Search, Trash2, Upload, X,
+  Download, Eye, Folder as FolderI, FolderInput, FolderPlus, FolderUp, LayoutGrid, Link as LinkIcon, List, MapPinOff, Pencil, Trash2, Upload, X,
 } from 'lucide-react';
 import { useEffect, useState, type DragEvent as ReactDragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { Empty, FileThumb, fail, FolderIcon, toast, useTitle } from '@/components/common';
+import { Empty, FileThumb, fail, FolderIcon, SearchInput, Segmented, Tag, toast, useTitle } from '@/components/common';
+import { Button, buttonVariants, REVEAL } from '@/components/ui/button';
 import { MenuButton, type MenuItem } from '@/components/menu';
 import { confirmDialog, inputDialog } from '@/components/dialogs';
 import { pickFolder } from '@/components/folder-picker';
@@ -17,6 +18,7 @@ import { Link, navigate, prefetch } from '@/lib/router';
 import { can } from '@/lib/store';
 import type { FileItem, Folder } from '@/lib/types';
 import { filesFromDrop, pickFiles } from '@/lib/upload';
+import { actionsCell, card, hideSm, numCell, pageHead, pageLoading, table } from '@/lib/styles';
 import { cn } from '@/lib/utils';
 
 type Kind = 'folders' | 'files';
@@ -84,6 +86,7 @@ function fileMenu(f: FileItem, isSearch: boolean): MenuItem[] {
 
 // list or grid, remembered per browser
 type View = 'list' | 'grid';
+const VIEWS = [['list', List, 'List'], ['grid', LayoutGrid, 'Grid']] as const;
 function readView(): View {
   try { return localStorage.getItem('tossr-view') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; }
 }
@@ -94,6 +97,11 @@ function saveView(v: View) {
 const stop = (e: MouseEvent) => e.stopPropagation();
 // Shift-click picks a range: don't let it also select the text in between
 const noShiftText = (e: MouseEvent) => { if (e.shiftKey) e.preventDefault(); };
+// a breadcrumb link, highlighted while items are dragged over it
+const crumb = (target: boolean) => cn(
+  'rounded-sm px-1 py-px hover:no-underline',
+  target ? 'bg-brand/18 text-fg shadow-[inset_0_0_0_2px_var(--accent)]' : 'text-fg-3 hover:bg-surface-2 hover:text-fg',
+);
 const goFolder = (f: Folder) => navigate(`/folder/${f.id}`);
 const hoverFolder = (f: Folder) => prefetch(`/folder/${f.id}`);
 
@@ -150,10 +158,13 @@ const clickWith = (s: Selection, key: string, openIt: () => void) => (e: MouseEv
   if (s.active || e.ctrlKey || e.metaKey || e.shiftKey) { e.preventDefault(); s.toggle(key, e); } else openIt();
 };
 
-function SelectBox({ s, k, label }: { s: Selection; k: string; label: string }) {
+// in tables the box shows on row hover, while selecting, or when ticked; tiles place it themselves
+const TABLE_BOX = 'opacity-0 checked:opacity-100 focus-visible:opacity-100 [tr:hover_&]:opacity-100 group-data-selecting/list:opacity-100 [@media(hover:none)]:opacity-100';
+
+function SelectBox({ s, k, label, className = TABLE_BOX }: { s: Selection; k: string; label: string; className?: string }) {
   return (
     <input
-      type="checkbox" className="selbox" aria-label={`Select ${label}`} checked={s.sel.has(k)}
+      type="checkbox" className={cn('grid!', className)} aria-label={`Select ${label}`} checked={s.sel.has(k)}
       onClick={(e) => { e.stopPropagation(); s.toggle(k, e); }} onChange={() => {}}
     />
   );
@@ -213,7 +224,7 @@ interface DragMove {
 function dragLabel(e: ReactDragEvent, d: Dragged) {
   const n = d.folders.length + d.files.length;
   const el = document.createElement('div');
-  el.className = 'drag-ghost';
+  el.className = 'pointer-events-none fixed -top-[1000px] left-0 max-w-[260px] truncate rounded-md border border-border-strong bg-surface px-2.5 py-1.5 text-md font-medium text-fg';
   el.textContent = n === 1 ? (d.folders[0] || d.files[0]).name : `${n} items`;
   document.body.append(el);
   e.dataTransfer.setDragImage(el, -12, -12);
@@ -278,25 +289,50 @@ function useDragMove(s: Selection & { clear: () => void }, folders: Folder[], fi
   };
 }
 
-function Tile({ className, onClick, onHover, preview, name, meta, items, select, drag }: {
-  className?: string; onClick: (e: MouseEvent) => void; onHover?: () => void; preview: ReactNode; name: string; meta: string;
+type TileState = 'normal' | 'selected' | 'drop-target';
+
+function Tile({ state, onClick, onHover, preview, name, meta, items, select, drag }: {
+  state: TileState; onClick: (e: MouseEvent) => void; onHover?: () => void; preview: ReactNode; name: string; meta: string;
   items: () => MenuItem[]; select: ReactNode; drag?: DragProps;
 }) {
   return (
     <div
       {...drag}
-      className={cn('tile', className)} tabIndex={0} onClick={onClick} onMouseDown={noShiftText} onMouseEnter={onHover}
+      className={cn(
+        'group/tile relative flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-md border bg-surface focus-visible:outline-2 focus-visible:outline-focus',
+        state === 'normal' && 'border-border hover:border-border-strong',
+        state === 'selected' && 'border-brand shadow-[0_0_0_1px_var(--accent)]',
+        state === 'drop-target' && 'border-brand shadow-[0_0_0_2px_var(--accent)]',
+      )}
+      tabIndex={0} onClick={onClick} onMouseDown={noShiftText} onMouseEnter={onHover}
       onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Enter') onClick(e as unknown as MouseEvent); }}
     >
-      <div className="tile-preview">{preview}</div>
-      <div className="tile-sel" onClick={stop}>{select}</div>
-      <div className="tile-foot">
-        <div className="grow"><div className="ellipsis" title={name}>{name}</div><div className="small faint">{meta}</div></div>
-        <div onClick={stop}><MenuButton items={items} /></div>
+      <div className={cn(
+        'grid aspect-4/3 place-items-center overflow-hidden text-fg-3 [&_img]:size-full [&_img]:rounded-none [&_svg]:size-8 [&_svg]:stroke-[1.4]',
+        state === 'normal' && 'bg-surface-2',
+        state === 'selected' && 'bg-[color-mix(in_srgb,var(--accent)_12%,var(--surface-2))]',
+        state === 'drop-target' && 'bg-[color-mix(in_srgb,var(--accent)_18%,var(--surface-2))]',
+      )}>
+        {preview}
+      </div>
+      <div
+        className={cn(
+          'absolute top-2 left-2 leading-none transition-opacity duration-[120ms]',
+          state === 'selected' ? 'opacity-100' : 'opacity-0 group-focus-within/tile:opacity-100 group-hover/tile:opacity-100 group-data-selecting/list:opacity-100 [@media(hover:none)]:opacity-100',
+        )}
+        onClick={stop}
+      >
+        {select}
+      </div>
+      <div className="flex items-center gap-1 py-1.5 pr-1 pl-2.5 text-md">
+        <div className="min-w-0 flex-1"><div className="truncate" title={name}>{name}</div><div className="text-sm text-fg-3">{meta}</div></div>
+        <div onClick={stop}><MenuButton items={items} className={REVEAL} /></div>
       </div>
     </div>
   );
 }
+
+const TILE_BOX = 'shadow-[0_1px_3px_rgba(0,0,0,.18)]';
 
 function Listing({ folders, files, isSearch, view, s, dnd }: {
   folders: Folder[]; files: FileItem[]; isSearch: boolean; view: View; s: Selection; dnd: DragMove;
@@ -304,7 +340,7 @@ function Listing({ folders, files, isSearch, view, s, dnd }: {
   const dropOn = (f: Folder) => ({ ...dnd.source(dkey(f)), ...dnd.target(f.id, f.name) });
   if (!folders.length && !files.length) {
     return (
-      <div className="card">
+      <div className={card}>
         <Empty title={isSearch ? 'No matches' : 'Empty folder'}>
           <p>{isSearch ? 'Search looks at file and folder names.' : can('upload') ? 'Drop files or folders onto this page to upload them.' : null}</p>
         </Empty>
@@ -312,72 +348,77 @@ function Listing({ folders, files, isSearch, view, s, dnd }: {
     );
   }
   const total = folders.length + files.length;
-  const wrap = cn(s.active && 'selecting');
+  // while anything is ticked, every row shows its tick box
+  const selecting = s.active ? '' : undefined;
+  const tileState = (key: string, folderId?: string): TileState =>
+    folderId !== undefined && dnd.over === folderId ? 'drop-target' : s.sel.has(key) ? 'selected' : 'normal';
+  const rowState = (key: string, folderId?: string) =>
+    folderId !== undefined && dnd.over === folderId ? 'bg-brand/18 shadow-[inset_0_0_0_2px_var(--accent)]'
+      : s.sel.has(key) ? 'bg-brand/12' : 'hover:bg-surface-2';
+  const iconBtn = buttonVariants({ variant: 'ghost', size: 'icon-sm', className: REVEAL });
 
   if (view === 'grid') {
     return (
-      <div className={cn('grid', wrap)}>
+      <div className="group/list grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2.5" data-selecting={selecting}>
         {folders.map((f) => (
-          <Tile key={f.id} className={cn('folder', s.sel.has(dkey(f)) && 'selected', dnd.over === f.id && 'drop-target')} onClick={clickWith(s, dkey(f), () => goFolder(f))} drag={dropOn(f)}
+          <Tile key={f.id} state={tileState(dkey(f), f.id)} onClick={clickWith(s, dkey(f), () => goFolder(f))} drag={dropOn(f)}
             onHover={() => hoverFolder(f)} preview={<FolderIcon />} name={f.name} meta={fmtDate(f.created_at, false)}
-            items={() => folderMenu(f)} select={<SelectBox s={s} k={dkey(f)} label={f.name} />} />
+            items={() => folderMenu(f)} select={<SelectBox s={s} k={dkey(f)} label={f.name} className={TILE_BOX} />} />
         ))}
         {files.map((f) => (
-          <Tile key={f.id} className={cn(f.thumb && 'has-thumb', s.sel.has(fkey(f)) && 'selected')} onClick={clickWith(s, fkey(f), () => open(f))} drag={dnd.source(fkey(f))}
+          <Tile key={f.id} state={tileState(fkey(f))} onClick={clickWith(s, fkey(f), () => open(f))} drag={dnd.source(fkey(f))}
             preview={<FileThumb file={f} />} name={f.name} meta={fmtSize(f.size)}
-            items={() => fileMenu(f, isSearch)} select={<SelectBox s={s} k={fkey(f)} label={f.name} />} />
+            items={() => fileMenu(f, isSearch)} select={<SelectBox s={s} k={fkey(f)} label={f.name} className={TILE_BOX} />} />
         ))}
       </div>
     );
   }
 
+  const selCell = 'w-[1%] pr-0!';
+  const nameCell = 'flex min-w-0 items-center gap-2.5';
   return (
-    <div className={cn('card', wrap)}>
-      <table className="table">
+    <div className={cn(card, 'group/list')} data-selecting={selecting}>
+      <table className={table}>
         <thead>
           <tr>
-            <th className="sel">
-              <input
-                type="checkbox" className="selbox" aria-label="Select all" checked={s.sel.size === total}
-                ref={(el) => { if (el) el.indeterminate = s.active && s.sel.size < total; }}
-                onChange={(e) => s.all(e.target.checked)}
-              />
+            <th className={selCell}>
+              <SelectAll checked={s.sel.size === total} indeterminate={s.active && s.sel.size < total} onChange={s.all} />
             </th>
-            <th>Name</th><th className="num hide-sm">Size</th><th className="num hide-sm">Added</th><th />
+            <th>Name</th><th className={cn(numCell, hideSm)}>Size</th><th className={cn(numCell, hideSm)}>Added</th><th />
           </tr>
         </thead>
         <tbody>
           {folders.map((f) => (
-            <tr key={f.id} {...dropOn(f)} className={cn('clickable', s.sel.has(dkey(f)) && 'selected', dnd.over === f.id && 'drop-target')} onClick={clickWith(s, dkey(f), () => goFolder(f))} onMouseDown={noShiftText} onMouseEnter={() => hoverFolder(f)}>
-              <td className="sel"><SelectBox s={s} k={dkey(f)} label={f.name} /></td>
-              <td><div className="fname"><FolderIcon /><span className="label">{f.name}</span></div></td>
-              <td className="num hide-sm">—</td>
-              <td className="num hide-sm">{fmtDate(f.created_at, false)}</td>
-              <td className="actions">
-                <div className="row" style={{ justifyContent: 'flex-end', gap: 2 }}>
-                  {can('share') ? <button className="btn ghost icon sm" title="Share" onClick={(e) => { stop(e); shareDialog({ folder: f }); }}><LinkIcon /></button> : null}
-                  <MenuButton items={() => folderMenu(f)} />
+            <tr key={f.id} {...dropOn(f)} className={cn('cursor-pointer', rowState(dkey(f), f.id))} onClick={clickWith(s, dkey(f), () => goFolder(f))} onMouseDown={noShiftText} onMouseEnter={() => hoverFolder(f)}>
+              <td className={selCell}><SelectBox s={s} k={dkey(f)} label={f.name} /></td>
+              <td><div className={nameCell}><FolderIcon /><span className="truncate">{f.name}</span></div></td>
+              <td className={cn(numCell, hideSm)}>—</td>
+              <td className={cn(numCell, hideSm)}>{fmtDate(f.created_at, false)}</td>
+              <td className={actionsCell}>
+                <div className="flex items-center justify-end gap-0.5">
+                  {can('share') ? <button className={iconBtn} title="Share" onClick={(e) => { stop(e); shareDialog({ folder: f }); }}><LinkIcon /></button> : null}
+                  <MenuButton items={() => folderMenu(f)} className={REVEAL} />
                 </div>
               </td>
             </tr>
           ))}
           {files.map((f) => (
-            <tr key={f.id} {...dnd.source(fkey(f))} className={cn('clickable', s.sel.has(fkey(f)) && 'selected')} onClick={clickWith(s, fkey(f), () => open(f))} onMouseDown={noShiftText}>
-              <td className="sel"><SelectBox s={s} k={fkey(f)} label={f.name} /></td>
+            <tr key={f.id} {...dnd.source(fkey(f))} className={cn('cursor-pointer', rowState(fkey(f)))} onClick={clickWith(s, fkey(f), () => open(f))} onMouseDown={noShiftText}>
+              <td className={selCell}><SelectBox s={s} k={fkey(f)} label={f.name} /></td>
               <td>
-                <div className="fname">
+                <div className={nameCell}>
                   <FileThumb file={f} />
-                  <span className="label" title={f.name}>{f.name}</span>
-                  {f.drop_id ? <span className="badge tag" title="Received through a drop">drop</span> : null}
+                  <span className="truncate" title={f.name}>{f.name}</span>
+                  {f.drop_id ? <Tag title="Received through a drop">drop</Tag> : null}
                 </div>
               </td>
-              <td className="num hide-sm">{fmtSize(f.size)}</td>
-              <td className="num hide-sm">{fmtDate(f.created_at, false)}</td>
-              <td className="actions">
-                <div className="row" style={{ justifyContent: 'flex-end', gap: 2 }}>
-                  <a className="btn ghost icon sm" title="Download" href={fileUrl(f)} onClick={stop}><Download /></a>
-                  {can('share') ? <button className="btn ghost icon sm" title="Share" onClick={(e) => { stop(e); shareDialog({ file: f }); }}><LinkIcon /></button> : null}
-                  <MenuButton items={() => fileMenu(f, isSearch)} />
+              <td className={cn(numCell, hideSm)}>{fmtSize(f.size)}</td>
+              <td className={cn(numCell, hideSm)}>{fmtDate(f.created_at, false)}</td>
+              <td className={actionsCell}>
+                <div className="flex items-center justify-end gap-0.5">
+                  <a className={iconBtn} title="Download" href={fileUrl(f)} onClick={stop}><Download /></a>
+                  {can('share') ? <button className={iconBtn} title="Share" onClick={(e) => { stop(e); shareDialog({ file: f }); }}><LinkIcon /></button> : null}
+                  <MenuButton items={() => fileMenu(f, isSearch)} className={REVEAL} />
                 </div>
               </td>
             </tr>
@@ -385,6 +426,16 @@ function Listing({ folders, files, isSearch, view, s, dnd }: {
         </tbody>
       </table>
     </div>
+  );
+}
+
+function SelectAll({ checked, indeterminate, onChange }: { checked: boolean; indeterminate: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <input
+      type="checkbox" className={cn('grid!', TABLE_BOX)} aria-label="Select all" checked={checked}
+      ref={(el) => { if (el) el.indeterminate = indeterminate; }}
+      onChange={(e) => onChange(e.target.checked)}
+    />
   );
 }
 
@@ -432,13 +483,16 @@ function SelectionBar({ folders, files, onDone }: { folders: Folder[]; files: Fi
   }
 
   return (
-    <div className="selbar" role="toolbar" aria-label="Selected items">
-      <button className="btn ghost icon sm" title="Clear selection (Esc)" onClick={onDone}><X /></button>
-      <span className="grow">{`${n} selected`}</span>
-      <button className="btn sm" onClick={downloadAll}><Download /><span className="hide-sm">Download</span></button>
-      {can('organize') ? <button className="btn sm" onClick={moveAll}><FolderInput /><span className="hide-sm">Move</span></button> : null}
-      {can('upload') && photos.length ? <button className="btn sm" onClick={cleanAll} title="Remove location and camera details"><MapPinOff /><span className="hide-sm">Clean photos</span></button> : null}
-      {can('delete') ? <button className="btn sm danger" onClick={deleteAll}><Trash2 /><span className="hide-sm">Delete</span></button> : null}
+    <div
+      className="sticky top-2 z-15 mb-3 flex items-center gap-1.5 rounded-md border border-border-strong bg-surface px-2 py-1.5 text-md font-medium shadow-[0_4px_16px_rgba(0,0,0,.08)] max-lg:top-14"
+      role="toolbar" aria-label="Selected items"
+    >
+      <Button variant="ghost" size="icon-sm" title="Clear selection (Esc)" onClick={onDone}><X /></Button>
+      <span className="min-w-0 flex-1">{`${n} selected`}</span>
+      <Button size="sm" onClick={downloadAll}><Download /><span className={hideSm}>Download</span></Button>
+      {can('organize') ? <Button size="sm" onClick={moveAll}><FolderInput /><span className={hideSm}>Move</span></Button> : null}
+      {can('upload') && photos.length ? <Button size="sm" onClick={cleanAll} title="Remove location and camera details"><MapPinOff /><span className={hideSm}>Clean photos</span></Button> : null}
+      {can('delete') ? <Button variant="danger" size="sm" onClick={deleteAll}><Trash2 /><span className={hideSm}>Delete</span></Button> : null}
     </div>
   );
 }
@@ -494,8 +548,8 @@ export function FilesPage({ folderId }: { folderId: string }) {
   useEffect(() => { if (found.error) fail(found.error); }, [found.error]);
   useTitle(data ? (data.path.length ? data.path[data.path.length - 1].name : 'Files') : undefined);
 
-  if (error) return <div className="card"><Empty title="Can’t open this folder"><p>{error.message}</p></Empty></div>;
-  if (!data) return <div className="page-loading" />;
+  if (error) return <div className={card}><Empty title="Can’t open this folder"><p>{error.message}</p></Empty></div>;
+  if (!data) return <div className={pageLoading} />;
 
   const pick = async (directory: boolean) => {
     const files = await pickFiles({ directory });
@@ -507,41 +561,36 @@ export function FilesPage({ folderId }: { folderId: string }) {
 
   return (
     <>
-      <div className="page-head">
-        <div className="grow">
-          <div className="crumbs">
+      <div className={pageHead}>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-wrap items-center text-2xl font-semibold">
             {data.path.length
-              ? <Link href="/" {...dnd.target('', 'Files')} className={cn(dnd.over === '' && 'drop-target')}>Files</Link>
-              : <span className="cur">Files</span>}
+              ? <Link href="/" {...dnd.target('', 'Files')} className={crumb(dnd.over === '')}>Files</Link>
+              : <span className="px-1 py-px text-fg">Files</span>}
             {data.path.map((f, i) => (
-              <span key={f.id} style={{ display: 'contents' }}>
-                <span className="sep">/</span>
+              <span key={f.id} className="contents">
+                <span className="px-0.5 font-normal text-fg-3">/</span>
                 {i === last
-                  ? <span className="cur">{f.name}</span>
-                  : <Link href={`/folder/${f.id}`} {...dnd.target(f.id, f.name)} className={cn(dnd.over === f.id && 'drop-target')}>{f.name}</Link>}
+                  ? <span className="px-1 py-px text-fg">{f.name}</span>
+                  : <Link href={`/folder/${f.id}`} {...dnd.target(f.id, f.name)} className={crumb(dnd.over === f.id)}>{f.name}</Link>}
               </span>
             ))}
           </div>
         </div>
-        <div className="search">
-          <Search />
-          <input className="input" type="search" placeholder="Search files" aria-label="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
-        </div>
-        <div className="segmented view-toggle">
-          {([['list', List, 'List'], ['grid', LayoutGrid, 'Grid']] as const).map(([v, Ic, label]) => (
-            <label key={v} title={label}>
-              <input type="radio" name="view" value={v} checked={view === v} onChange={() => { setView(v); saveView(v); }} />
-              <span><Ic /><span className="sr">{label}</span></span>
-            </label>
-          ))}
-        </div>
-        {can('organize') ? <button className="btn" onClick={() => newFolder(folderId)}><FolderPlus /><span className="hide-sm">New folder</span></button> : null}
-        {can('upload') ? <button className="btn icon" title="Upload a folder" onClick={() => pick(true)}><FolderUp /></button> : null}
-        {can('upload') ? <button className="btn primary" onClick={() => pick(false)}><Upload />Upload</button> : null}
+        <SearchInput className="w-[220px] max-lg:order-5 max-lg:w-full" placeholder="Search files" value={search} onChange={setSearch} />
+        <Segmented name="view" value={view} options={VIEWS} iconOnly onChange={(v) => { setView(v); saveView(v); }} />
+        {can('organize') ? <Button onClick={() => newFolder(folderId)}><FolderPlus /><span className={hideSm}>New folder</span></Button> : null}
+        {can('upload') ? <Button size="icon" title="Upload a folder" onClick={() => pick(true)}><FolderUp /></Button> : null}
+        {can('upload') ? <Button variant="primary" onClick={() => pick(false)}><Upload />Upload</Button> : null}
       </div>
       {selection.active ? <SelectionBar folders={selFolders} files={selFiles} onDone={selection.clear} /> : null}
       <Listing {...shown} view={view} s={selection} dnd={dnd} />
-      <div className={cn('drop-overlay', over && 'on')}><div><Upload />Drop to upload</div></div>
+      <div className={cn(
+        'pointer-events-none fixed inset-2 z-50 grid place-items-center rounded-md border-2 border-dashed border-brand bg-[color-mix(in_srgb,var(--bg)_70%,transparent)]',
+        over ? 'opacity-100' : 'opacity-0',
+      )}>
+        <div className="flex items-center gap-2 rounded-md border bg-surface px-4 py-2.5"><Upload />Drop to upload</div>
+      </div>
     </>
   );
 }

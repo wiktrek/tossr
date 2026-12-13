@@ -1,6 +1,7 @@
 import { Fragment, lazy, Suspense, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
-import { cn } from '@/lib/utils';
-import { fail } from './common';
+import { Field, fail } from './common';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
 
 // ---- dialog host: dialogs are opened imperatively and rendered here
 
@@ -30,7 +31,7 @@ const ModalFrame = lazy(loadModalFrame);
 // fetch the dialog chunk ahead of the first click
 export const preloadModal = () => { void loadModalFrame().catch(() => {}); };
 
-export interface ModalAction {
+interface ModalAction {
   label: ReactNode;
   primary?: boolean;
   danger?: boolean;
@@ -69,15 +70,15 @@ export function Modal({ title, children, actions = [], size, close, onClose }: M
   };
 
   const footer = actions.length > 0 && actions.map((a, i) => (
-    <button
+    <Button
       key={i}
       type={a.submit ? 'submit' : 'button'}
       disabled={busy !== null}
-      className={cn('btn', a.primary && 'primary', a.danger && 'danger solid')}
+      variant={a.danger ? 'danger-solid' : a.primary ? 'primary' : 'default'}
       onClick={a.submit ? undefined : () => run(i)}
     >
       {a.label}
-    </button>
+    </Button>
   ));
 
   return (
@@ -98,7 +99,7 @@ export function confirmDialog(title: string, text: ReactNode, { danger = true, l
     let ok = false;
     modal({
       title,
-      children: <p className="muted">{text}</p>,
+      children: <p className="text-fg-2">{text}</p>,
       actions: [{ label: 'Cancel' }, { label, danger, primary: !danger, onClick: () => { ok = true; } }],
       onClose: () => resolve(ok),
     });
@@ -111,11 +112,10 @@ function InputPrompt({ label, value, placeholder, type = 'text', autoComplete, t
   const [v, setV] = useState(value);
   return (
     <>
-      {text ? <p className="muted">{text}</p> : null}
-      <label className="field">
-        <span>{label}</span>
-        <input
-          className="input" required type={type} value={v} placeholder={placeholder} autoComplete={autoComplete}
+      {text ? <p className="text-fg-2">{text}</p> : null}
+      <Field label={label}>
+        <Input
+          required type={type} value={v} placeholder={placeholder} autoComplete={autoComplete}
           onChange={(e) => { setV(e.target.value); onValue(e.target.value); }}
           // pre-select a file name without its extension
           ref={(el) => {
@@ -125,7 +125,7 @@ function InputPrompt({ label, value, placeholder, type = 'text', autoComplete, t
             if (dot > 0) requestAnimationFrame(() => el.setSelectionRange(0, dot));
           }}
         />
-      </label>
+      </Field>
     </>
   );
 }

@@ -2,7 +2,7 @@ import { QueryClient, queryOptions, type QueryKey } from '@tanstack/react-query'
 import { api, ApiError } from './api';
 import { applyStatus } from './store';
 import type {
-  AdminUsersResponse, AppPassword, BackupsResponse, Drop, Folder, FolderListing, RolesResponse, SecurityCheck, Session, Share, Status, Submission,
+  AdminUsersResponse, AppPassword, BackupsResponse, Drop, Folder, FolderListing, Identity, RolesResponse, SecurityCheck, Session, Share, SSOResponse, Status, Submission,
 } from './types';
 
 export const queryClient = new QueryClient({
@@ -17,7 +17,7 @@ export const queryClient = new QueryClient({
 });
 
 // GET helper used as the default query function: the key is the URL.
-export const get = <T,>(url: string) => () => api<T>('GET', url);
+const get = <T,>(url: string) => () => api<T>('GET', url);
 
 // Mark cached data as stale; pages on screen refetch right away.
 export function refresh(...keys: QueryKey[]) {
@@ -52,10 +52,12 @@ export const keys = {
   drop: (id: string) => ['drops', id] as const,
   sessions: ['me', 'sessions'] as const,
   appPasswords: ['me', 'app-passwords'] as const,
+  identities: ['me', 'identities'] as const,
   adminUsers: ['admin', 'users'] as const,
   adminRoles: ['admin', 'roles'] as const,
   adminSecurity: ['admin', 'security'] as const,
   adminBackups: ['admin', 'backups'] as const,
+  adminSSO: ['admin', 'sso'] as const,
   activity: (endpoint: string, kind: string) => ['activity', endpoint, kind] as const,
 };
 
@@ -70,8 +72,10 @@ export const queries = {
   drop: (id: string) => queryOptions({ queryKey: keys.drop(id), queryFn: get<{ drop: Drop; submissions: Submission[] }>(`/api/drops/${id}`) }),
   sessions: () => queryOptions({ queryKey: keys.sessions, queryFn: get<Session[]>('/api/me/sessions') }),
   appPasswords: () => queryOptions({ queryKey: keys.appPasswords, queryFn: get<AppPassword[]>('/api/me/app-passwords') }),
+  identities: () => queryOptions({ queryKey: keys.identities, queryFn: get<Identity[]>('/api/me/identities') }),
   adminUsers: () => queryOptions({ queryKey: keys.adminUsers, queryFn: get<AdminUsersResponse>('/api/admin/users') }),
   adminRoles: () => queryOptions({ queryKey: keys.adminRoles, queryFn: get<RolesResponse>('/api/admin/roles') }),
   adminBackups: () => queryOptions({ queryKey: keys.adminBackups, queryFn: get<BackupsResponse>('/api/admin/backups') }),
+  adminSSO: () => queryOptions({ queryKey: keys.adminSSO, queryFn: get<SSOResponse>('/api/admin/sso') }),
   adminSecurity: () => queryOptions({ queryKey: keys.adminSecurity, queryFn: () => api<SecurityCheck[]>('GET', '/api/admin/security').catch(() => [] as SecurityCheck[]) }),
 };

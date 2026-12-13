@@ -6,8 +6,11 @@ import { plural, timeLeft } from '@/lib/format';
 import { keys, queries, queryClient, refresh } from '@/lib/query';
 import { baseURL, can, getState } from '@/lib/store';
 import type { FileItem, Folder, Share } from '@/lib/types';
-import { Check, copyText, fail, NO_PRIVACY, PrivacyChecks, QrButton } from './common';
+import { grid2, noticeSmall } from '@/lib/styles';
+import { Check, copyText, fail, More, NO_PRIVACY, PrivacyChecks, QrButton } from './common';
 import { openDialog, Modal } from './dialogs';
+import { Button } from './ui/button';
+import { Input, Select } from './ui/input';
 
 const EXPIRY_OPTS: [string, string][] = [['0', 'Never expires'], ['3600', '1 hour'], ['86400', '1 day'], ['604800', '7 days'], ['2592000', '30 days']];
 
@@ -80,36 +83,35 @@ function ShareBody({ target }: { target: Target }) {
 
   return (
     <>
-      <div className="stack" style={{ gap: 10 }}>
+      <div className="flex flex-col gap-2.5">
         {list.map((s) => (
-          <div key={s.id} className="stack" style={{ gap: 4 }}>
-            <div className="linkbox">
-              <input className="input" value={shareUrl(s)} readOnly data-select="no" onClick={(e) => e.currentTarget.select()} />
-              <button className="btn icon" type="button" title="Copy" onClick={() => copyText(shareUrl(s))}><Copy /></button>
+          <div key={s.id} className="flex flex-col gap-1">
+            <div className="flex gap-1.5">
+              <Input code className="flex-1" value={shareUrl(s)} readOnly data-select="no" onClick={(e) => e.currentTarget.select()} />
+              <Button size="icon" type="button" title="Copy" onClick={() => copyText(shareUrl(s))}><Copy /></Button>
               <QrButton url={shareUrl(s)} name={item.name} />
-              <button className="btn icon danger" type="button" title="Remove link" onClick={() => remove(s)}><Trash2 /></button>
+              <Button variant="danger" size="icon" type="button" title="Remove link" onClick={() => remove(s)}><Trash2 /></Button>
             </div>
-            <div className="small faint">{shareMeta(s)}</div>
+            <div className="text-sm text-fg-3">{shareMeta(s)}</div>
           </div>
         ))}
       </div>
-      <details className="more" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary>Options</summary>
-        <div className="stack" style={{ marginTop: 10 }}>
-          <div className="grid2">
-            <select className="input" value={exp} onChange={(e) => setExp(e.target.value)}>
+      <More summary="Options" open={open} onToggle={setOpen}>
+        <div className="mt-2.5 flex flex-col gap-3">
+          <div className={grid2}>
+            <Select value={exp} onChange={(e) => setExp(e.target.value)}>
               {expOpts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-            <input className="input" type="number" min="0" placeholder="Unlimited downloads" value={maxd} onChange={(e) => setMaxd(e.target.value)} />
+            </Select>
+            <Input type="number" min="0" placeholder="Unlimited downloads" value={maxd} onChange={(e) => setMaxd(e.target.value)} />
           </div>
-          <input className="input" type="text" placeholder="No password" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} />
+          <Input type="text" placeholder="No password" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} />
           <Check label="Log each download in my activity" checked={logDl} onChange={setLogDl} />
           {canUpload ? <Check label="People with the link can also upload files here" checked={upload} onChange={setUpload} /> : null}
-          {upload ? <div className="stack" style={{ gap: 10, paddingLeft: 24 }}><PrivacyChecks value={privacy} onChange={setPrivacy} /></div> : null}
-          {warn.length ? <p className="notice small">{warn.join(' ')}</p> : null}
+          {upload ? <div className="pl-6"><PrivacyChecks value={privacy} onChange={setPrivacy} /></div> : null}
+          {warn.length ? <p className={noticeSmall}>{warn.join(' ')}</p> : null}
         </div>
-      </details>
-      <button className="btn primary block" type="button" disabled={busy} onClick={create}><LinkIcon />Create link</button>
+      </More>
+      <Button variant="primary" block type="button" disabled={busy} onClick={create}><LinkIcon />Create link</Button>
     </>
   );
 }

@@ -32,6 +32,7 @@ type User struct {
 	TOTPEnabled        bool   `json:"totp_enabled"`
 	RecoveryLeft       int    `json:"recovery_left"`
 	StripMetadata      bool   `json:"strip_metadata"` // clean photos this user uploads
+	HasPassword        bool   `json:"has_password"`   // false for accounts that only sign in with SSO
 }
 
 // can reports whether the user has a permission; admins can do everything.
@@ -53,7 +54,7 @@ func requirePerm(u *User, p string) error {
 const userCols = `u.id, u.username, u.display_name, u.email, u.is_admin, u.disabled, u.must_change_password,
 	u.quota_bytes, COALESCE(u.role_id,''), COALESCE(r.name,''), COALESCE(r.perms,'{}'), COALESCE(r.max_share_days,0),
 	u.created_at, u.last_login_at, u.totp_secret<>'',
-	CASE WHEN u.recovery_codes='' THEN 0 ELSE json_array_length(u.recovery_codes) END, u.strip_metadata`
+	CASE WHEN u.recovery_codes='' THEN 0 ELSE json_array_length(u.recovery_codes) END, u.strip_metadata, u.password_hash<>''`
 
 // userJoin joins the role, for use with userCols.
 const userJoin = `users u LEFT JOIN roles r ON r.id = u.role_id`
@@ -62,7 +63,7 @@ func scanUser(s interface{ Scan(...any) error }, extra ...any) (*User, error) {
 	u := &User{}
 	var perms string
 	dst := []any{&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.IsAdmin, &u.Disabled, &u.MustChangePassword,
-		&u.Quota, &u.RoleID, &u.Role, &perms, &u.MaxShareDays, &u.CreatedAt, &u.LastLoginAt, &u.TOTPEnabled, &u.RecoveryLeft, &u.StripMetadata}
+		&u.Quota, &u.RoleID, &u.Role, &perms, &u.MaxShareDays, &u.CreatedAt, &u.LastLoginAt, &u.TOTPEnabled, &u.RecoveryLeft, &u.StripMetadata, &u.HasPassword}
 	if err := s.Scan(append(dst, extra...)...); err != nil {
 		return u, err
 	}
@@ -107,6 +108,20 @@ func normalizeProfile(displayName, email string) (string, string, error) {
 	return displayName, email, nil
 }
 
+// patchProfile applies optional changes to a display name and email and validates the result.
+func patchProfile(u *User, displayName, email *string) error {
+	dn, em := u.DisplayName, u.Email
+	if displayName != nil {
+		dn = *displayName
+	}
+	if email != nil {
+		em = *email
+	}
+	var err error
+	u.DisplayName, u.Email, err = normalizeProfile(dn, em)
+	return err
+}
+
 type NewUser struct {
 	Username           string `json:"username"`
 	Password           string `json:"password"`
@@ -116,6 +131,15 @@ type NewUser struct {
 	Quota              int64  `json:"quota"`
 	RoleID             string `json:"role_id"` // empty: the default role
 	MustChangePassword bool   `json:"must_change_password"`
+	NoPassword         bool   `json:"-"` // SSO-only account: password sign-in stays impossible until one is set
+}
+
+// readNewAccount reads a sign-up or first-run form, keeping only the fields
+// people may choose for themselves.
+func readNewAccount(w http.ResponseWriter, r *http.Request) (NewUser, error) {
+	var c NewUser
+	err := readJSON(w, r, &c)
+	return NewUser{Username: c.Username, Password: c.Password, DisplayName: c.DisplayName, Email: c.Email}, err
 }
 
 func uniqueErr(err error) error {
@@ -133,16 +157,18 @@ func (a *App) createUser(n NewUser) (*User, error) {
 	if err := validateUsername(n.Username); err != nil {
 		return nil, err
 	}
-	if err := validatePassword(n.Password); err != nil {
-		return nil, err
-	}
 	dn, email, err := normalizeProfile(n.DisplayName, n.Email)
 	if err != nil {
 		return nil, err
 	}
-	hash, err := hashPassword(n.Password)
-	if err != nil {
-		return nil, err
+	hash := ""
+	if !n.NoPassword {
+		if err := validatePassword(n.Password); err != nil {
+			return nil, err
+		}
+		if hash, err = hashPassword(n.Password); err != nil {
+			return nil, err
+		}
 	}
 	role := n.RoleID
 	if role == "" {
@@ -266,6 +292,9 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) error {
 		"version":          version,
 		"user":             nil,
 	}
+	sso := a.sso()
+	resp["sso"] = sso.public()
+	resp["password_login"] = sso.passwordLogin()
 	if u != nil {
 		usage, err := a.usage(u.ID)
 		if err != nil {
@@ -286,8 +315,8 @@ type credentials struct {
 }
 
 func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) error {
-	var c NewUser
-	if err := readJSON(w, r, &c); err != nil {
+	c, err := readNewAccount(w, r)
+	if err != nil {
 		return err
 	}
 	// two visitors racing on a fresh install must not both become admin
@@ -300,8 +329,8 @@ func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) error {
 	if n > 0 {
 		return errf(409, "already set up")
 	}
-	u, err := a.createUser(NewUser{Username: c.Username, Password: c.Password, DisplayName: c.DisplayName, Email: c.Email,
-		IsAdmin: true})
+	c.IsAdmin = true
+	u, err := a.createUser(c)
 	if err != nil {
 		return err
 	}
@@ -319,12 +348,12 @@ func (a *App) handleSignup(w http.ResponseWriter, r *http.Request) error {
 	if !a.loginRL.allow("signup:" + a.clientIP(r)) {
 		return errf(429, "too many attempts, try again later")
 	}
-	var c NewUser
-	if err := readJSON(w, r, &c); err != nil {
+	c, err := readNewAccount(w, r)
+	if err != nil {
 		return err
 	}
-	u, err := a.createUser(NewUser{Username: c.Username, Password: c.Password, DisplayName: c.DisplayName, Email: c.Email,
-		Quota: st.DefaultQuota})
+	c.Quota = st.DefaultQuota
+	u, err := a.createUser(c)
 	if err != nil {
 		return err
 	}
@@ -350,23 +379,31 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	if a.accountRL.exceeded(acctKey) {
 		return errf(429, "too many failed sign-ins for this account, try again later")
 	}
+	countFailure := func() {
+		a.loginRL.allow(rlKey)
+		a.accountRL.allow(acctKey)
+	}
 	var id, hash string
-	var disabled, twoFactor bool
-	err := a.db.QueryRow(`SELECT id, password_hash, disabled, totp_secret<>'' FROM users WHERE username=? OR (email<>'' AND email=? COLLATE NOCASE)
-		ORDER BY username=? DESC LIMIT 1`, login, login, login).Scan(&id, &hash, &disabled, &twoFactor)
+	var disabled, twoFactor, isAdmin bool
+	err := a.db.QueryRow(`SELECT id, password_hash, disabled, totp_secret<>'', is_admin FROM users
+		WHERE username=? OR (email<>'' AND email=? COLLATE NOCASE)
+		ORDER BY username=? DESC LIMIT 1`, login, login, login).Scan(&id, &hash, &disabled, &twoFactor, &isAdmin)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if !checkPassword(hash, c.Password) {
-		a.loginRL.allow(rlKey)
-		a.accountRL.allow(acctKey)
-		// constant-ish time for unknown users
+		countFailure()
+		// constant-ish time for unknown users and accounts without a password
 		if hash == "" {
 			checkPassword(dummyHash(), c.Password)
 		} else {
 			a.logEvent(r, Event{Owner: id, Kind: "login_failed", Detail: map[string]any{"reason": "password"}})
 		}
 		return errf(401, "wrong username or password")
+	}
+	// with password sign-in turned off, admins keep it as a way in when the provider is down
+	if !isAdmin && !a.sso().passwordLogin() {
+		return errf(403, "sign in with single sign-on instead")
 	}
 	if disabled {
 		a.logEvent(r, Event{Owner: id, Kind: "login_failed", Detail: map[string]any{"reason": "disabled"}})
@@ -377,8 +414,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) error {
 			return &apiError{Code: 401, Msg: "enter the code from your authenticator app", Data: map[string]any{"totp_required": true}}
 		}
 		if err := a.checkSecondFactor(r, id, c.Code); err != nil {
-			a.loginRL.allow(rlKey)
-			a.accountRL.allow(acctKey)
+			countFailure()
 			var ae *apiError
 			if errors.As(err, &ae) {
 				a.logEvent(r, Event{Owner: id, Kind: "login_failed", Detail: map[string]any{"reason": "totp"}})
@@ -415,12 +451,11 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request, u *Us
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	var hash string
-	if err := a.db.QueryRow(`SELECT password_hash FROM users WHERE id=?`, u.ID).Scan(&hash); err != nil {
-		return err
-	}
-	if !checkPassword(hash, body.Current) {
-		return errf(400, "current password is wrong")
+	// SSO-only accounts set their first password without a current one
+	if u.HasPassword {
+		if err := a.confirmPassword(u, body.Current); err != nil {
+			return err
+		}
 	}
 	if err := validatePassword(body.New); err != nil {
 		return err
@@ -455,18 +490,10 @@ func (a *App) handleUpdateMe(w http.ResponseWriter, r *http.Request, u *User) er
 		return err
 	}
 	if body.DisplayName != nil || body.Email != nil {
-		dn, email := u.DisplayName, u.Email
-		if body.DisplayName != nil {
-			dn = *body.DisplayName
-		}
-		if body.Email != nil {
-			email = *body.Email
-		}
-		dn, email, err := normalizeProfile(dn, email)
-		if err != nil {
+		if err := patchProfile(u, body.DisplayName, body.Email); err != nil {
 			return err
 		}
-		if _, err := a.db.Exec(`UPDATE users SET display_name=?, email=? WHERE id=?`, dn, email, u.ID); err != nil {
+		if _, err := a.db.Exec(`UPDATE users SET display_name=?, email=? WHERE id=?`, u.DisplayName, u.Email, u.ID); err != nil {
 			return uniqueErr(err)
 		}
 	}

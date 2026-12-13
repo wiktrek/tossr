@@ -5,7 +5,7 @@ Self-hosted file storage. Keep your files in one place, share them with links, a
 - **Files**: folders, previews, thumbnails, search, zip download.
 - **Drops**: public upload pages (`/d/name`) with size, type, count and date limits, plus optional webhooks (ntfy, Discord, Slack, Gotify, JSON).
 - **Share links**: password, expiry, download limit, QR code. Folder links can also accept uploads.
-- **WebDAV**, **roles and quotas**, **two-factor sign-in**, **activity log**.
+- **WebDAV**, **roles and quotas**, **two-factor sign-in**, **single sign-on** (OpenID Connect), **activity log**.
 - **Encrypted at rest** (AES-256-GCM). It runs as a single binary with SQLite and needs no other services.
 
 ## Run it
@@ -60,6 +60,23 @@ Environment variables. Most of these can also be changed later under **Administr
 > **Back up the encryption key.** Without it your files can't be decrypted. If you don't set one, tossr creates `data/master.key`. It's safer to pass the key through the environment so it isn't stored next to the data.
 
 **NAS:** mount the share and point `TOSSR_STORAGE` at it. If the share goes away, uploads pause until it's back. [`docker-compose.yml`](docker-compose.yml) has NFS and SMB examples.
+
+## Signing in on another device
+
+To sign in on a TV, a shared computer or a new laptop without typing your password there, open **Settings → Devices → Sign in on another device** where you're already signed in. It shows a code and a QR code. On the other device, choose **Use a code from another device** on the login page and enter the code, or scan the QR code. A code works once, for five minutes, and closing the dialog cancels it. It doesn't ask for a two-factor code, because the device that made it already did.
+
+## Single sign-on
+
+Under **Administration → Single sign-on** you can add OpenID Connect providers such as Google, Microsoft Entra ID, Authentik, Keycloak or Authelia. Each one becomes a "Continue with …" button on the login page.
+
+1. Register tossr at the provider as a web application with the redirect address shown for it, `https://your-domain/api/sso/<id>/callback`. Set `TOSSR_BASE_URL` (or the public URL in server settings) so this address is stable.
+2. Enter the issuer URL, client ID and client secret. tossr reads the rest from `<issuer>/.well-known/openid-configuration`. For Microsoft, use your tenant's issuer (`https://login.microsoftonline.com/<tenant-id>/v2.0`), not `common`.
+3. Choose who gets in:
+   - **Create an account on first sign-in** gives new people an account with the default role and quota. Without it, only people who already linked the provider can use it.
+   - **Allowed email domains** limits sign-in to verified addresses in those domains.
+   - **Sign in to the existing account with the same verified email** links accounts automatically. Only use it with providers that verify addresses.
+
+People with an account link a provider under **Settings → Single sign-on**. Accounts created through single sign-on have no password until their owner sets one. You can also turn off password sign-in for everyone except administrators, who keep it in case the provider is down. Two-factor codes set up in tossr are not asked for when signing in with a provider; the provider handles that step.
 
 ## Backups
 
