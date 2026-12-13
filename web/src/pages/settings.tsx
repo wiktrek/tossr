@@ -8,12 +8,13 @@ import { Input } from '@/components/ui/input';
 import { confirmDialog, modal, openDialog, Modal, passwordPrompt } from '@/components/dialogs';
 import { THEMES, useTheme } from '@/components/shell';
 import { api } from '@/lib/api';
+import { EXAMPLES, useExample } from '@/lib/examples';
 import { describeUA, fmtDate, fmtSize, plural, timeAgo } from '@/lib/format';
 import { qrSvg } from '@/lib/qr';
-import { keys, loadStatus, queries, refresh } from '@/lib/query';
+import { keys, loadStatus, queries, queryClient, refresh } from '@/lib/query';
 import { takeParam } from '@/lib/router';
 import { baseURL, can, getState, setUser, useAppState } from '@/lib/store';
-import type { AppPassword, Identity, Perms, Session, SSOButton, User } from '@/lib/types';
+import type { AppPassword, Identity, Perms, Session, SSOButton, UpdateInfo, User } from '@/lib/types';
 import { saveBlob } from '@/lib/upload';
 import { grid2, pageHead } from '@/lib/styles';
 import { cn } from '@/lib/utils';
@@ -171,7 +172,7 @@ function PrivacySetting({ u }: { u: User }) {
   return (
     <div className="flex flex-col gap-2">
       <Check label="Remove location and camera details from photos I upload" checked={on} onChange={change} />
-      <p className="text-sm text-fg-3">{'Applies to uploads in the browser from now on. To clean a photo you already uploaded, use “Remove location and camera details” in its menu. Files you already have, and files added over WebDAV, are not changed. ' + METADATA_NOTE}</p>
+      <p className="text-sm text-fg-3">{'Only affects new uploads in the browser. ' + METADATA_NOTE}</p>
     </div>
   );
 }
@@ -218,11 +219,11 @@ function TotpSetup({ setup, close }: { setup: { secret: string; uri: string }; c
         },
       }]}
     >
-      <p className="text-fg-2">Scan this with an authenticator app (Aegis, 2FAS, Google Authenticator, 1Password, …), then enter the 6-digit code it shows.</p>
+      <p className="text-fg-2">Scan this with an authenticator app, then enter the 6-digit code.</p>
       <div className={QR} dangerouslySetInnerHTML={{ __html: qrSvg(setup.uri) }} />
       <More summary="Can’t scan it?">
         <div className="mt-2 flex flex-col gap-3">
-          <p className="text-sm text-fg-2">Enter this key in the app (time-based, 6 digits):</p>
+          <p className="text-sm text-fg-2">Or enter this key in the app:</p>
           <div className="flex gap-1.5">
             <Input code className="flex-1" value={grouped} readOnly data-select="no" />
             <Button type="button" onClick={() => copyText(setup.secret, 'Key')}><Copy />Copy</Button>
@@ -244,7 +245,7 @@ async function totpSetupDialog() {
 }
 
 function TwoFactor({ u }: { u: User }) {
-  if (!u.has_password && !u.totp_enabled) return <p className="text-sm text-fg-2">You sign in with single sign-on, where your provider asks for a second step. Set a password to use two-factor sign-in here too.</p>;
+  if (!u.has_password && !u.totp_enabled) return <p className="text-sm text-fg-2">Your sign-in provider handles this. Set a password to use it here too.</p>;
   if (!u.totp_enabled) return <div><Button type="button" onClick={totpSetupDialog}>Set up</Button></div>;
   const left = u.recovery_left ?? 0;
   async function newCodes() {
@@ -263,7 +264,7 @@ function TwoFactor({ u }: { u: User }) {
   return (
     <div className="flex flex-col gap-3">
       <p><Badge tone="ok">On</Badge> <span className="text-sm text-fg-2">{`${plural(left, 'recovery code')} left`}</span></p>
-      {left <= 3 ? <p className="text-sm text-warn">You are running out of recovery codes. Create new ones.</p> : null}
+      {left <= 3 ? <p className="text-sm text-warn">Few recovery codes left. Create new ones.</p> : null}
       <div className="flex items-center gap-2">
         <Button type="button" onClick={newCodes}>New recovery codes</Button>
         <Button variant="danger" type="button" onClick={turnOff}>Turn off</Button>
@@ -273,6 +274,7 @@ function TwoFactor({ u }: { u: User }) {
 }
 
 function NewAppPassword({ close }: { close: () => void }) {
+  const exDevice = useExample(EXAMPLES.device);
   const [name, setName] = useState('');
   return (
     <Modal
@@ -286,8 +288,8 @@ function NewAppPassword({ close }: { close: () => void }) {
         },
       }]}
     >
-      <p className="text-fg-2">Create one per device, so you can remove it if the device is lost.</p>
-      <Field label="Name"><Input placeholder="e.g. Laptop, Phone, Backup job" maxLength={80} required value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      <p className="text-fg-2">Use a separate one for each device.</p>
+      <Field label="Name"><Input placeholder={`e.g. ${exDevice}`} maxLength={80} required value={name} onChange={(e) => setName(e.target.value)} /></Field>
     </Modal>
   );
 }
@@ -344,13 +346,13 @@ function LoginCodeDialog({ first, close }: { first: LoginCode; close: () => void
         onClick: async () => { setC(await api<LoginCode>('POST', '/api/me/login-codes')); return false; },
       }]}
     >
-      <p className="text-fg-2">On the other device, open the login page, choose “Use a code from another device” and enter this code. Or scan the QR code with its camera.</p>
+      <p className="text-fg-2">Enter this code on the other device, or scan the QR code.</p>
       <p className={cn('text-center font-mono text-3xl font-semibold tracking-[0.15em] select-all', !left && 'text-fg-3 line-through')}>{c.code}</p>
       <p className="text-center text-sm text-fg-2">
         {left ? `Works once, for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} more` : 'This code has expired.'}
       </p>
       {left ? <div className={QR} dangerouslySetInnerHTML={{ __html: qrSvg(url) }} /> : null}
-      <p className="text-sm text-fg-3">Only enter it on a device you trust: it signs in to your account without your password or two-factor code.</p>
+      <p className="text-sm text-fg-3">Only use it on a device you trust.</p>
     </Modal>
   );
 }
@@ -360,6 +362,30 @@ async function loginCodeDialog() {
     const first = await api<LoginCode>('POST', '/api/me/login-codes');
     openDialog((close) => <LoginCodeDialog first={first} close={close} />);
   } catch (e) { fail(e); }
+}
+
+// the running version; admins also see what GitHub has
+function VersionLine({ version, admin }: { version: string; admin: boolean }) {
+  const { data } = useQuery({ ...queries.adminVersion(), enabled: admin });
+  const [busy, setBusy] = useState(false);
+  const recheck = async () => {
+    setBusy(true);
+    try { queryClient.setQueryData(keys.adminVersion, await api<UpdateInfo>('GET', '/api/admin/version?refresh=1')); } catch (e) { fail(e); }
+    setBusy(false);
+  };
+  let status: ReactNode = null;
+  if (admin && data) {
+    if (data.outdated) status = <>{' · '}<a className="text-warn" href={data.url} target="_blank" rel="noopener noreferrer">{`${data.latest} is available`}</a></>;
+    else if (data.error && !data.latest) status = ` · couldn’t check for updates`;
+    else if (data.latest) status = ` · up to date (latest ${data.latest})`;
+    else status = ' · couldn’t read the latest version';
+  }
+  return (
+    <p className="text-xs text-fg-3">
+      {`tossr ${version}`}{status}
+      {admin ? <>{' · '}<button type="button" className="underline-offset-2 hover:underline disabled:opacity-60" disabled={busy} onClick={recheck}>Check now</button></> : null}
+    </p>
+  );
 }
 
 export function SettingsPage() {
@@ -394,27 +420,27 @@ export function SettingsPage() {
           </dl>
         </Section>
         <Section title="Profile" desc="Shown to people who use your drops."><ProfileForm u={u} /></Section>
-        <Section title="Password" desc={u.has_password ? 'Changing it signs out your other devices.' : 'You sign in with single sign-on. Set a password to also sign in without it.'}>
+        <Section title="Password" desc={u.has_password ? 'Changing it signs out your other devices.' : 'Set one to sign in without single sign-on.'}>
           <PasswordForm hasPassword={!!u.has_password} />
         </Section>
         {sso.length || identities.data?.length ? (
-          <Section title="Single sign-on" desc="Accounts you can sign in with instead of your password.">
+          <Section title="Single sign-on">
             <LinkedAccounts list={identities.data || []} providers={sso} />
           </Section>
         ) : null}
-        <Section title="Two-factor sign-in" desc="Asks for a code from an authenticator app after your password."><TwoFactor u={u} /></Section>
+        <Section title="Two-factor sign-in"><TwoFactor u={u} /></Section>
         <Section title="Privacy"><PrivacySetting u={u} /></Section>
         {webdav && appPasswords.data ? (
-          <Section title="WebDAV" desc="Open your files as a network drive in Finder, Windows Explorer, a phone file manager or rclone. Sign in with your username and an app password.">
+          <Section title="WebDAV" desc="Use your files as a network drive. Sign in with your username and an app password.">
             <WebDav list={appPasswords.data} username={u.username} />
           </Section>
         ) : null}
         <Section title="Appearance"><ThemePicker /></Section>
-        <Section title="Devices" desc="Where you are signed in.">
+        <Section title="Devices">
           <div className="-mt-2.5">{(sessions.data || []).map((s) => <SessionRow key={s.id} s={s} onRevoke={revoke} />)}</div>
           <div><Button type="button" onClick={loginCodeDialog}><MonitorSmartphone />Sign in on another device</Button></div>
         </Section>
-        <p className="text-xs text-fg-3">{`tossr ${version}`}</p>
+        <VersionLine version={version} admin={!!u.is_admin} />
       </div>
     </>
   );

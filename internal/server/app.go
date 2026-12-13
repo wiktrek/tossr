@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	tversion "tossr/internal/version"
 
 	"tossr/internal/database"
 	"tossr/internal/encryption"
@@ -25,7 +26,7 @@ import (
 )
 
 // version is set by Main from the build (see Makefile).
-var version = "dev"
+var version = tversion.Version
 
 type Config struct {
 	Addr         string

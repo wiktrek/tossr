@@ -91,7 +91,7 @@ function Backups({ data }: { data: BackupsResponse }) {
       <form onSubmit={save}>
         <Section
           title="Automatic backups"
-          desc={<>Backups are saved on the server in <span className="font-mono text-sm">{data.dir}</span>. The oldest are deleted once there are more than you want to keep. Change the folder with <span className="font-mono text-sm">TOSSR_BACKUP_DIR</span>.</>}
+          desc={<>Saved in <span className="font-mono text-sm">{data.dir}</span>. The oldest are deleted first.</>}
         >
           <div className={grid2}>
             <Field label="Back up">
@@ -125,7 +125,7 @@ function Backups({ data }: { data: BackupsResponse }) {
           </div>
           {f.full && tooBig ? <div className={noticeSmall}>{`There is only ${fmtSize(data.free)} free in the backup folder, not enough for a full backup.`}</div> : null}
           {f.full && data.same_disk ? (
-            <p className="text-sm text-fg-2">The backup folder is on the same disk as your files, so a disk failure would take both. Point <span className="font-mono text-sm">TOSSR_BACKUP_DIR</span> at another disk, or download backups below and keep them elsewhere.</p>
+            <p className="text-sm text-fg-2">Backups are on the same disk as your files. Set <span className="font-mono text-sm">TOSSR_BACKUP_DIR</span> to another disk, or download them.</p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="primary" type="submit">Save</Button>
@@ -134,18 +134,18 @@ function Backups({ data }: { data: BackupsResponse }) {
         </Section>
       </form>
 
-      <Section title="Download a backup" desc="Make a fresh backup and save it on this computer. Nothing is kept on the server.">
+      <Section title="Download a backup" desc="Save a fresh backup to this computer.">
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" onClick={() => download('/api/admin/backups/download')}><Download />Database <span className="text-fg-3">{fmtSize(data.estimate_db)}</span></Button>
           <Button type="button" onClick={() => download('/api/admin/backups/download?full=1')}><HardDrive />Database and files <span className="text-fg-3">{fmtSize(data.estimate_full)}</span></Button>
         </div>
       </Section>
 
-      <Section title="Encryption key" desc="Files in a backup are encrypted. Without the key they can't be restored.">
+      <Section title="Encryption key" desc="Backups are encrypted. You need this key to restore them.">
         {data.key_in_data ? (
-          <p className="text-sm">The key is in <span className="font-mono text-sm">{data.key_path}</span>. It is not included in backups. Copy it somewhere safe and keep it apart from the backups.</p>
+          <p className="text-sm">The key is in <span className="font-mono text-sm">{data.key_path}</span>. It’s not in backups, so keep a copy somewhere safe.</p>
         ) : (
-          <p className="text-sm">The key comes from <span className="font-mono text-sm">TOSSR_ENCRYPTION_KEY</span> and is not included in backups. Make sure you have a copy of it.</p>
+          <p className="text-sm">The key comes from <span className="font-mono text-sm">TOSSR_ENCRYPTION_KEY</span> and isn’t in backups. Keep a copy somewhere safe.</p>
         )}
       </Section>
 

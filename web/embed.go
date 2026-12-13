@@ -11,3 +11,4 @@ var dist embed.FS
 
 // Dist is the contents of dist/: index.html and the assets it loads.
 var Dist, _ = fs.Sub(dist, "dist")
+

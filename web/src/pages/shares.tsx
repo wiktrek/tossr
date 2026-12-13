@@ -21,7 +21,7 @@ export function SharesPage() {
   if (error) return <>{head}<div className={card}><Empty title="Couldn’t load links"><p>{error.message}</p></Empty></div></>;
   if (!list) return head;
   if (!list.length) {
-    return <>{head}<div className={card}><Empty title="No shared links"><p>Links you create from the Files page show up here.</p></Empty></div></>;
+    return <>{head}<div className={card}><Empty title="No shared links"><p>Share a file or folder to create one.</p></Empty></div></>;
   }
   return (
     <>

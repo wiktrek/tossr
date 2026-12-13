@@ -7,8 +7,8 @@ import (
 	"tossr/internal/server"
 )
 
-// version is set at build time: -ldflags "-X main.version=..."
-var version = "dev"
+// version overrides internal/version when set at build time: -ldflags "-X main.version=..."
+var version = ""
 
 func main() {
 	os.Exit(server.Main(version, os.Args[1:]))

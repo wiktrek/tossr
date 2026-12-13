@@ -72,7 +72,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
           <Brand link={false} className={BRAND} />
           <p className={LEAD}>Sign in with a code from another device</p>
           <form className="flex flex-col gap-3" onSubmit={submitCode}>
-            <Field label="Code" hint="On a device where you're signed in, open Settings → Devices → Sign in on another device.">
+            <Field label="Code" hint="On a signed-in device, go to Settings → Devices.">
               <Input
                 code name="device-code" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} placeholder="ABCD-EFGH" maxLength={12} required autoFocus
                 value={deviceCode} onChange={(e) => setDeviceCode(e.target.value.toUpperCase())}
@@ -91,7 +91,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
       <div className={AUTH_CARD}>
         <Brand link={false} className={BRAND} />
         <p className={LEAD}>{TITLES[mode]}</p>
-        {insecure ? <p className={noticeSmall}>This connection isn't encrypted (no HTTPS). Your password and files can be read by others on the network.</p> : null}
+        {insecure ? <p className={noticeSmall}>This connection isn’t secure (no HTTPS). Others on the network can see your password and files.</p> : null}
         {ssoButtons.length ? (
           <div className="flex flex-col gap-3">
             {ssoButtons.map((p) => <a key={p.id} className={buttonVariants({ block: true })} href={`/api/sso/${encodeURIComponent(p.id)}/start`}><LogIn />{`Continue with ${p.name}`}</a>)}
@@ -108,7 +108,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
             {step === 'creds' ? (
               <div className="flex flex-col gap-3">
                 <Field label={mode === 'login' ? 'Username or email' : 'Username'}>
-                  <Input name="username" autoComplete="username" required autoFocus value={f.username} onChange={set('username')} />
+                  <Input name="username" autoComplete="username" placeholder="Your username" required autoFocus value={f.username} onChange={set('username')} />
                 </Field>
                 {mode !== 'login' ? (
                   <>
@@ -123,7 +123,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
             ) : (
               // second step, shown when the account has two-factor sign-in
               <div className="flex flex-col gap-3">
-                <Field label="Code from your authenticator app" hint="Lost your phone? Enter one of your recovery codes instead.">
+                <Field label="Code from your authenticator app" hint="Or use a recovery code.">
                   <Input name="code" autoComplete="one-time-code" inputMode="numeric" placeholder="123456" maxLength={12} autoFocus value={f.code} onChange={set('code')} />
                 </Field>
                 <a className="text-sm" href="#" onClick={(e) => { e.preventDefault(); setStep('creds'); setF({ ...f, code: '' }); setError(''); }}>← Use a different account</a>

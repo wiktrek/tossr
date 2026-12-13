@@ -3,7 +3,7 @@
 > Vibe-coded slop for now (I have to review the code). It should be fine but keep that in mind if you have any issues please submit them using github issues.
 
 Self-hosted file storage. Keep your files in one place, share them with links, and let people send you files without an account.
-- **Files**: folders, previews, thumbnails, search, zip download.
+- **Files**: folders, tags, previews, thumbnails, search, zip download.
 - **Drops**: public upload pages (`/d/name`) with size, type, count and date limits, plus optional webhooks (ntfy, Discord, Slack, Gotify, JSON).
 - **Share links**: password, expiry, download limit, QR code. Folder links can also accept uploads.
 - **Sign-in**: two-factor codes, single sign-on (OpenID Connect), and one-time codes to sign in on another device.
@@ -137,3 +137,7 @@ The UI in [`web/`](web/) is React + TypeScript, built with Vite, and uses shadcn
 ./tossr &          # API on :8080
 make web-dev       # UI with hot reload on :5173, proxying /api to :8080
 ```
+
+## Versions
+
+The version is in `internal/version/version.go`. Change it with `scripts/set-version.sh X.Y.Z` (add `--tag` to commit and tag it). Admins see a notice when `main` on GitHub has a newer version.

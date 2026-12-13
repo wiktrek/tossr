@@ -30,27 +30,27 @@ function ProviderForm({ p, isNew, callback, onChange, onRemove }: {
   return (
     <Section title={p.name || 'New provider'} desc={<>Register this app at the provider with this redirect address:<br /><span className="font-mono text-sm">{callback.replace('{id}', p.id || 'ID')}</span></>}>
       <div className={grid2}>
-        <Field label="Button text" hint="Shown as “Continue with …”"><Input required maxLength={40} value={p.name} onChange={text('name')} /></Field>
-        <Field label="ID" hint={isNew ? 'Part of the redirect address; can’t be changed later.' : 'Can’t be changed: accounts are linked by it.'}>
-          <Input code required pattern="[a-z0-9][a-z0-9\-]{0,31}" disabled={!isNew} value={p.id} onChange={text('id')} />
+        <Field label="Button text" hint="Shown as “Continue with …”"><Input required maxLength={40} placeholder="e.g. Google, Authentik" value={p.name} onChange={text('name')} /></Field>
+        <Field label="ID" hint={isNew ? 'Used in the redirect address. Can’t be changed later.' : 'Can’t be changed.'}>
+          <Input code required pattern="[a-z0-9][a-z0-9\-]{0,31}" placeholder="e.g. authentik" disabled={!isNew} value={p.id} onChange={text('id')} />
         </Field>
       </div>
-      <Field label="Issuer URL" hint="The provider’s address; tossr reads /.well-known/openid-configuration from it.">
+      <Field label="Issuer URL" hint="The provider’s address.">
         <Input required type="url" placeholder="https://auth.example.com" value={p.issuer} onChange={text('issuer')} />
       </Field>
       <div className={grid2}>
-        <Field label="Client ID"><Input required autoComplete="off" value={p.client_id} onChange={text('client_id')} /></Field>
+        <Field label="Client ID"><Input required autoComplete="off" placeholder="From the provider’s app settings" value={p.client_id} onChange={text('client_id')} /></Field>
         <Field label="Client secret">
           <Input type="password" autoComplete="new-password" placeholder={p.has_secret ? 'Saved, unchanged' : 'For public clients, leave empty'} value={p.client_secret || ''} onChange={text('client_secret')} />
         </Field>
         <Field label="Extra scopes" hint="Default: email profile"><Input placeholder="email profile" value={p.scopes} onChange={text('scopes')} /></Field>
-        <Field label="Allowed email domains" hint="Only these may sign in. Empty: anyone the provider lets through.">
+        <Field label="Allowed email domains" hint="Leave empty to allow any.">
           <Input placeholder="example.com" value={p.allowed_domains} onChange={text('allowed_domains')} />
         </Field>
       </div>
       <Check label="Create an account on first sign-in" checked={p.auto_create} onChange={set('auto_create')} />
       <Check label="Sign in to the existing account with the same verified email" checked={p.link_by_email} onChange={set('link_by_email')} />
-      <p className="text-sm text-fg-3">Only turn on matching by email for providers you trust to verify addresses: whoever controls an address there gets into the account with that email here.</p>
+      <p className="text-sm text-fg-3">Only use this if the provider verifies email addresses, or someone could take over an account.</p>
       <div><Button variant="danger" type="button" onClick={onRemove}><Trash2 />Remove provider</Button></div>
     </Section>
   );
@@ -81,7 +81,7 @@ function SSOForm({ data }: { data: SSOResponse }) {
       {s.providers.length ? null : (
         <Section>
           <Empty title="No single sign-on yet">
-            <p>Let people sign in with an account they already have at an OpenID Connect provider: Google, Microsoft, Authentik, Keycloak, Authelia and others.</p>
+            <p>Let people sign in with Google, Microsoft, Authentik or another OpenID Connect provider.</p>
           </Empty>
         </Section>
       )}
@@ -100,7 +100,7 @@ function SSOForm({ data }: { data: SSOResponse }) {
         </Field>
       </Section>
       {s.providers.length ? (
-        <Section title="Passwords" desc="Signing in with single sign-on skips two-factor codes set up here; the provider handles the second step.">
+        <Section title="Passwords" desc="Two-factor is handled by the provider for single sign-on.">
           <Check label="Only allow single sign-on (administrators can still use their password)" checked={s.disable_password_login} onChange={(v) => setS({ ...s, disable_password_login: v })} />
         </Section>
       ) : null}

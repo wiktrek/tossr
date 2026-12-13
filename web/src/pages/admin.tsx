@@ -9,6 +9,7 @@ import { Input, Select } from '@/components/ui/input';
 import { MenuButton, type MenuItem } from '@/components/menu';
 import { confirmDialog, modal, openDialog, Modal } from '@/components/dialogs';
 import { api } from '@/lib/api';
+import { EXAMPLES, useExample } from '@/lib/examples';
 import { fmtSize, plural, timeAgo } from '@/lib/format';
 import { keys, loadStatus, queries, queryClient, refresh } from '@/lib/query';
 import { Link } from '@/lib/router';
@@ -39,7 +40,7 @@ function RoleSelect({ value, onChange, admin = false, disabled = false }: { valu
 function RolesView({ data }: { data: RolesResponse }) {
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-fg-2">Roles decide what accounts can do. Administrators can do everything and manage the server.</p>
+      <p className="text-fg-2">Roles set what accounts can do.</p>
       <div className={card}>
         <table className={table}>
           <thead><tr><th>Role</th><th className={hideSm}>Allows</th><th className={numCell}>Accounts</th><th /></tr></thead>
@@ -71,6 +72,7 @@ const NEW_ROLE: Omit<Role, 'id' | 'users'> = {
 };
 
 function RoleEditor({ role, close }: { role: Partial<Role> | null; close: () => void }) {
+  const exRole = useExample(EXAMPLES.role);
   const r = { ...NEW_ROLE, ...role };
   const isNew = !r.id;
   const [name, setName] = useState(r.name);
@@ -90,7 +92,7 @@ function RoleEditor({ role, close }: { role: Partial<Role> | null; close: () => 
         },
       }]}
     >
-      <Field label="Name"><Input value={name} required maxLength={40} placeholder="e.g. Family" onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="Name"><Input value={name} required maxLength={40} placeholder={`e.g. ${exRole}`} onChange={(e) => setName(e.target.value)} /></Field>
       <div className="grid grid-cols-2 gap-x-6 gap-y-[18px] max-sm:grid-cols-1">
         {groups.map((g) => (
           <div key={g} className="flex flex-col gap-1.5">
@@ -144,7 +146,7 @@ const deleteRoleDialog = (r: Role) => openDialog((close) => <DeleteRole role={r}
 
 function SecurityView({ checks }: { checks: SecurityCheck[] }) {
   if (!checks.length) {
-    return <div className={card}><Empty title="No problems found"><p>tossr checks its setup each time you open this page.</p></Empty></div>;
+    return <div className={card}><Empty title="No problems found" /></div>;
   }
   const order = { warn: 0, info: 1 };
   return (
@@ -326,6 +328,7 @@ async function sessionsDialog(u: AdminUser) {
 const randomPassword = () => Array.from({ length: 3 }, () => Math.random().toString(36).slice(2, 6)).join('-');
 
 function UserEditor({ user, settings, close }: { user: AdminUser | null; settings: ServerSettings; close: () => void }) {
+  const [exUser, exName] = useExample(EXAMPLES.person);
   const isNew = !user;
   const { default_role } = roles();
   const u: Partial<User> = user || { username: '', display_name: '', email: '', is_admin: false, disabled: false, must_change_password: true, quota: settings.default_quota || 0, role_id: default_role };
@@ -366,8 +369,8 @@ function UserEditor({ user, settings, close }: { user: AdminUser | null; setting
       }]}
     >
       <div className={grid2}>
-        <Field label="Username"><Input value={f.username} autoComplete="off" required placeholder="e.g. anna" onChange={(e) => set('username')(e.target.value)} /></Field>
-        <Field label="Display name"><Input value={f.display_name} autoComplete="off" placeholder="e.g. Anna Kowalska" onChange={(e) => set('display_name')(e.target.value)} /></Field>
+        <Field label="Username"><Input value={f.username} autoComplete="off" required placeholder={`e.g. ${exUser}`} onChange={(e) => set('username')(e.target.value)} /></Field>
+        <Field label="Display name"><Input value={f.display_name} autoComplete="off" placeholder={`e.g. ${exName}`} onChange={(e) => set('display_name')(e.target.value)} /></Field>
         <Field label="Email"><Input type="email" value={f.email} autoComplete="off" placeholder="Optional" onChange={(e) => set('email')(e.target.value)} /></Field>
         <Field label="Storage quota"><SizeInput value={u.quota} onChange={set('quota')} placeholder="Unlimited" /></Field>
       </div>
@@ -378,7 +381,7 @@ function UserEditor({ user, settings, close }: { user: AdminUser | null; setting
         </div>
       </Field>
       <Check label="Change at next login" checked={f.must_change} onChange={set('must_change')} />
-      <Field label="Role" hint={isAdmin ? 'Can do everything, including managing users and server settings.' : role ? permText(role.perms) : ''}>
+      <Field label="Role" hint={isAdmin ? 'Full access, including users and settings.' : role ? permText(role.perms) : ''}>
         <RoleSelect value={f.role} onChange={set('role')} admin disabled={self && !!u.is_admin} />
       </Field>
       {isNew || self ? null : <Check label="Account disabled" checked={f.disabled} onChange={set('disabled')} />}
@@ -418,7 +421,7 @@ function ServerSettingsView({ st }: { st: ServerSettings }) {
 
   return (
     <form onSubmit={submit}>
-      <Section title="General" desc="The name appears in the sidebar, page titles, sign-in pages, upload pages and notifications. The public URL is used in copied links. Leave it empty to use the address in the browser.">
+      <Section title="General" desc="Leave the public URL empty to use the browser’s address.">
         <Field label="App name"><Input value={f.app_name} maxLength={40} placeholder="tossr" onChange={(e) => set('app_name')(e.target.value)} /></Field>
         <Field label="Public URL"><Input value={f.base_url} placeholder={location.origin} onChange={(e) => set('base_url')(e.target.value)} /></Field>
         <div className={grid2}>
@@ -436,14 +439,14 @@ function ServerSettingsView({ st }: { st: ServerSettings }) {
         </div>
         <Check label="Allow public sign-up" checked={f.signup} onChange={set('signup')} />
       </Section>
-      <Section title="Uploads" desc="Keep the chunk size below your reverse proxy’s request body limit.">
+      <Section title="Uploads" desc="Keep the chunk size below your proxy’s upload limit.">
         <div className={grid2}>
           <Field label="Max file size"><SizeInput value={st.max_file_size} onChange={set('max_file_size')} placeholder="Unlimited" /></Field>
           <Field label="Chunk size"><SizeInput value={st.chunk_size} onChange={set('chunk_size')} placeholder="8" /></Field>
           <Field label="Parallel uploads"><Input type="number" min="1" max="10" value={f.parallel_uploads} onChange={num('parallel_uploads')} /></Field>
         </div>
       </Section>
-      <Section title="New users" desc="Defaults for accounts created from now on.">
+      <Section title="New users" desc="Defaults for new accounts.">
         <div className={grid2}>
           <Field label="Role"><RoleSelect value={f.default_role} onChange={set('default_role')} /></Field>
           <Field label="Default quota"><SizeInput value={st.default_quota} onChange={set('default_quota')} placeholder="Unlimited" /></Field>
@@ -474,6 +477,18 @@ function TabLink({ tab, current, href, icon: Ic, children }: { tab: Tab; current
 
 function Count({ warn = false, children }: { warn?: boolean; children: ReactNode }) {
   return <span className={cn('text-xs', warn ? 'text-warn' : 'text-fg-3')}>{children}</span>;
+}
+
+// shown when GitHub has a newer release than this server
+function UpdateNotice() {
+  const { data } = useQuery(queries.adminVersion());
+  if (!data?.outdated) return null;
+  return (
+    <div className={cn(notice, 'mb-4 flex flex-wrap items-center gap-x-3 gap-y-1')}>
+      <span className="flex-1">{`tossr ${data.latest} is available. This server runs ${data.current}.`}</span>
+      <a href={data.url} target="_blank" rel="noopener noreferrer">View on GitHub</a>
+    </div>
+  );
 }
 
 export function AdminPage({ tab }: { tab: Tab }) {
@@ -508,6 +523,7 @@ export function AdminPage({ tab }: { tab: Tab }) {
         {tab === 'users' ? <Button variant="primary" onClick={() => userEditor(null, data.settings)}><Plus />Add user</Button> : null}
         {tab === 'roles' ? <Button variant="primary" onClick={() => roleEditor(null)}><Plus />New role</Button> : null}
       </div>
+      <UpdateNotice />
       <div className="-mt-0.5 mb-[18px] flex gap-0.5 overflow-x-auto border-b">
         <TabLink tab="users" current={tab} href="/admin" icon={Users}>Users<Count>{data.users.length}</Count></TabLink>
         <TabLink tab="roles" current={tab} href="/admin/roles" icon={Shield}>Roles<Count>{rolesQ.data.roles.length}</Count></TabLink>

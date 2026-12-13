@@ -2,7 +2,8 @@ import { QueryClient, queryOptions, type QueryKey } from '@tanstack/react-query'
 import { api, ApiError } from './api';
 import { applyStatus } from './store';
 import type {
-  AdminUsersResponse, AppPassword, BackupsResponse, Drop, Folder, FolderListing, Identity, RolesResponse, SecurityCheck, Session, Share, SSOResponse, Status, Submission,
+  UpdateInfo,
+  AdminUsersResponse, AppPassword, BackupsResponse, Drop, Folder, FolderListing, Identity, RolesResponse, SecurityCheck, Session, Share, SmartFolder, SSOResponse, Status, Submission, TagInfo, TagRule,
 } from './types';
 
 export const queryClient = new QueryClient({
@@ -45,7 +46,10 @@ export async function refreshUsage() {
 // Query keys. Kept in one place so mutations can invalidate them.
 export const keys = {
   folder: (id: string) => ['folder', id || 'root'] as const,
-  search: (q: string) => ['search', q] as const,
+  search: (q: string, rule: Partial<TagRule> = {}) => ['search', q, rule.all || [], rule.any || [], rule.none || [], rule.kind || ''] as const,
+  tags: ['tags'] as const,
+  smartFolders: ['smart'] as const,
+  smartFolder: (id: string) => ['smart', id] as const,
   tree: ['tree'] as const,
   shares: (q = '') => ['shares', q] as const,
   drops: ['drops'] as const,
@@ -55,17 +59,37 @@ export const keys = {
   identities: ['me', 'identities'] as const,
   adminUsers: ['admin', 'users'] as const,
   adminRoles: ['admin', 'roles'] as const,
+  adminVersion: ['admin', 'version'] as const,
   adminSecurity: ['admin', 'security'] as const,
   adminBackups: ['admin', 'backups'] as const,
   adminSSO: ['admin', 'sso'] as const,
   activity: (endpoint: string, kind: string) => ['activity', endpoint, kind] as const,
 };
 
+function ruleParams(q: string, rule: Partial<TagRule>) {
+  const p = new URLSearchParams();
+  if (q) p.set('q', q);
+  for (const k of ['all', 'any', 'none'] as const) if (rule[k]?.length) p.set(k, rule[k].join(','));
+  if (rule.kind) p.set('kind', rule.kind);
+  return p;
+}
+
 // Query definitions shared by pages and the hover prefetcher, so both hit the same cache entry.
 
 export const queries = {
   folder: (id: string) => queryOptions({ queryKey: keys.folder(id), queryFn: get<FolderListing>(`/api/folders/${id || 'root'}`) }),
-  search: (q: string) => queryOptions({ queryKey: keys.search(q), queryFn: get<{ folders: Folder[]; files: FolderListing['files'] }>(`/api/search?q=${encodeURIComponent(q)}`) }),
+  search: (q: string, rule: Partial<TagRule> = {}) => queryOptions({
+    queryKey: keys.search(q, rule),
+    queryFn: get<{ folders: Folder[]; files: FolderListing['files'] }>(`/api/search?${ruleParams(q, rule)}`),
+  }),
+  tags: () => queryOptions({ queryKey: keys.tags, queryFn: get<TagInfo[]>('/api/tags') }),
+  smartFolders: () => queryOptions({ queryKey: keys.smartFolders, queryFn: get<SmartFolder[]>('/api/smart-folders') }),
+  smartFolder: (id: string) => queryOptions({
+    queryKey: keys.smartFolder(id),
+    queryFn: get<{ smart: SmartFolder; folders: Folder[]; files: FolderListing['files'] }>(`/api/smart-folders/${id}`),
+  }),
+  // GitHub is asked at most twice a day by the server; no need to refetch often here
+  adminVersion: () => queryOptions({ queryKey: keys.adminVersion, queryFn: get<UpdateInfo>('/api/admin/version'), staleTime: 3_600_000, retry: false }),
   tree: () => queryOptions({ queryKey: keys.tree, queryFn: get<Folder[]>('/api/tree') }),
   shares: (q = '') => queryOptions({ queryKey: keys.shares(q), queryFn: get<Share[]>(`/api/shares${q ? `?${q}` : ''}`) }),
   drops: () => queryOptions({ queryKey: keys.drops, queryFn: get<Drop[]>('/api/drops') }),

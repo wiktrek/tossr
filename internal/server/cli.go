@@ -16,212 +16,289 @@ import (
 	"tossr/internal/size"
 )
 
-func runCLI(args []string) int {
-	usage := func() int {
-		fmt.Fprint(os.Stderr, `tossr — self-hosted file storage & drop links
+// needs says how much of the app a command must open before it runs.
+type needs int
 
-Usage:
-  tossr [serve]                     start the server
-  tossr user list                   list users
-  tossr user add <name> [--admin]   create a user (prints a generated password)
-  tossr user passwd <name>          reset a user's password (prints a temporary one)
-  tossr user admin <name> on|off    grant / revoke admin
-  tossr user role <name> <role>     assign a role (see: tossr user roles)
-  tossr user roles                  list roles
-  tossr user 2fa-off <name>         turn off two-factor sign-in (lost phone)
-  tossr user enable|disable <name>  unlock / lock an account
-  tossr backup <file.db>            consistent database snapshot, safe while running
-  tossr backup --full <file.tar|->  database snapshot plus stored (encrypted) files
-  tossr verify [--quick]            check every file decrypts; --quick only checks presence and size
-  tossr key                         print a new encryption key for TOSSR_ENCRYPTION_KEY
-  tossr healthcheck                 exit 0 if the server answers (for Docker)
-  tossr version
+const (
+	needNothing needs = iota
+	needDB
+	needStorage
+)
 
-Configuration is done with environment variables, see README.md.
-`)
-		return 2
-	}
-	if args[0] == "version" {
-		fmt.Println(version)
-		return 0
-	}
-	if args[0] == "key" {
+var (
+	errUsage      = errors.New("usage")
+	errSilentFail = errors.New("failed") // exit 1; the command already reported why
+)
+
+type command struct {
+	name  string // e.g. "user add"
+	args  string // shown in help
+	help  string
+	nargs int // minimum positional arguments after the name
+	needs needs
+	run   func(a *App, args []string) error
+}
+
+var commands = []command{
+	{name: "serve", help: "start the server"},
+	{name: "user list", help: "list users", needs: needDB, run: cmdUserList},
+	{name: "user add", args: "<name> [--admin]", help: "create a user (prints a generated password)", nargs: 1, needs: needDB, run: cmdUserAdd},
+	{name: "user passwd", args: "<name>", help: "reset a user's password (prints a temporary one)", nargs: 1, needs: needDB, run: cmdUserPasswd},
+	{name: "user admin", args: "<name> on|off", help: "grant / revoke admin", nargs: 2, needs: needDB, run: cmdUserAdmin},
+	{name: "user role", args: "<name> <role>", help: "assign a role (see: tossr user roles)", nargs: 2, needs: needDB, run: cmdUserRole},
+	{name: "user roles", help: "list roles", needs: needDB, run: cmdUserRoles},
+	{name: "user 2fa-off", args: "<name>", help: "turn off two-factor sign-in (lost phone)", nargs: 1, needs: needDB, run: cmdUser2FAOff},
+	{name: "user enable", args: "<name>", help: "unlock an account", nargs: 1, needs: needDB, run: cmdUserEnable(true)},
+	{name: "user disable", args: "<name>", help: "lock an account", nargs: 1, needs: needDB, run: cmdUserEnable(false)},
+	{name: "backup", args: "<file.db>", help: "consistent database snapshot, safe while running", nargs: 1, needs: needStorage, run: cmdBackup},
+	{name: "backup --full", args: "<file.tar|->", help: "database snapshot plus stored (encrypted) files"},
+	{name: "verify", args: "[--quick]", help: "check every file decrypts; --quick only checks presence and size", needs: needStorage, run: cmdVerify},
+	{name: "key", help: "print a new encryption key for TOSSR_ENCRYPTION_KEY", run: func(*App, []string) error {
 		fmt.Println(encryption.NewKeyText())
-		return 0
+		return nil
+	}},
+	{name: "healthcheck", help: "exit 0 if the server answers (for Docker)", run: func(*App, []string) error { return healthcheck() }},
+	{name: "version", help: "print the version", run: func(*App, []string) error {
+		fmt.Println(version)
+		return nil
+	}},
+}
+
+// findCommand picks the longest command name that prefixes args.
+func findCommand(args []string) (*command, []string) {
+	var best *command
+	var rest []string
+	for i := range commands {
+		c := &commands[i]
+		words := strings.Fields(c.name)
+		if c.run == nil || len(words) > len(args) || strings.Join(args[:len(words)], " ") != c.name {
+			continue
+		}
+		if best == nil || len(words) > len(strings.Fields(best.name)) {
+			best, rest = c, args[len(words):]
+		}
 	}
-	if args[0] == "healthcheck" {
-		return healthcheck()
+	return best, rest
+}
+
+func usage() int {
+	var b strings.Builder
+	b.WriteString("tossr — self-hosted file storage & drop links\n\nUsage:\n")
+	for _, c := range commands {
+		fmt.Fprintf(&b, "  %-33s %s\n", strings.TrimSpace("tossr "+c.name+" "+c.args), c.help)
 	}
-	if args[0] == "backup" || args[0] == "verify" {
-		cfg := loadConfig()
-		a, err := newApp(cfg)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		defer a.db.Close()
-		if a.stor, err = a.openStorage(cfg.StorageDir); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		if args[0] == "backup" {
-			if err := a.runBackup(args[1:]); err != nil {
-				fmt.Fprintln(os.Stderr, "backup failed:", err)
-				return 1
-			}
-			return 0
-		}
-		ok, err := a.runVerify(args[1:])
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "verify failed:", err)
-			return 1
-		}
-		if !ok {
-			return 1
-		}
-		return 0
-	}
-	if args[0] != "user" || len(args) < 2 {
+	b.WriteString("\nConfiguration is done with environment variables, see README.md.\n")
+	fmt.Fprint(os.Stderr, b.String())
+	return 2
+}
+
+func runCLI(args []string) int {
+	c, rest := findCommand(args)
+	if c == nil || len(rest) < c.nargs {
 		return usage()
 	}
-	a, err := newApp(loadConfig())
+	a, err := openForCLI(c.needs)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	defer a.db.Close()
-	fail := func(err error) int { fmt.Fprintln(os.Stderr, "error:", err); return 1 }
-	switch args[1] {
-	case "list":
-		rows, err := a.db.Query(`SELECT u.username, u.is_admin, u.quota_bytes, u.disabled, COALESCE(r.name,'') FROM ` + userJoin + ` ORDER BY u.created_at`)
-		if err != nil {
-			return fail(err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var name string
-			var admin bool
-			var quota int64
-			var disabled bool
-			var role string
-			_ = rows.Scan(&name, &admin, &quota, &disabled, &role)
-			if admin {
-				role = "admin"
-			}
-			q := "unlimited"
-			if quota > 0 {
-				q = size.Format(quota)
-			}
-			state := ""
-			if disabled {
-				state = " (disabled)"
-			}
-			fmt.Printf("%-24s %-16s quota=%s%s\n", name, role, q, state)
-		}
-		return 0
-	case "add":
-		if len(args) < 3 {
-			return usage()
-		}
-		admin := len(args) > 3 && args[3] == "--admin"
-		pw := randToken(12)
-		st := a.settings()
-		if _, err := a.createUser(NewUser{Username: args[2], Password: pw, IsAdmin: admin, Quota: st.DefaultQuota, MustChangePassword: true}); err != nil {
-			return fail(err)
-		}
-		fmt.Printf("created %s\ntemporary password: %s (must be changed at first login)\n", args[2], pw)
-		return 0
-	case "passwd":
-		if len(args) < 3 {
-			return usage()
-		}
-		pw := randToken(12)
-		hash, _ := hashPassword(pw)
-		res, err := a.db.Exec(`UPDATE users SET password_hash=?, must_change_password=1, disabled=0 WHERE username=?`, hash, args[2])
-		if err != nil {
-			return fail(err)
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fail(errors.New("no such user"))
-		}
-		_, _ = a.db.Exec(`DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)`, args[2])
-		fmt.Printf("temporary password for %s: %s (must be changed at next login; account re-enabled)\n", args[2], pw)
-		return 0
-	case "enable", "disable":
-		if len(args) < 3 {
-			return usage()
-		}
-		res, err := a.db.Exec(`UPDATE users SET disabled=? WHERE username=?`, args[1] == "disable", args[2])
-		if err != nil {
-			return fail(err)
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fail(errors.New("no such user"))
-		}
-		if args[1] == "disable" {
-			_, _ = a.db.Exec(`DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)`, args[2])
-		}
-		fmt.Println("ok")
-		return 0
-	case "role":
-		if len(args) < 4 {
-			return usage()
-		}
-		role, err := roleByName(a.db, args[3])
-		if err != nil {
-			return fail(err)
-		}
-		res, err := a.db.Exec(`UPDATE users SET role_id=? WHERE username=?`, role.ID, args[2])
-		if err != nil {
-			return fail(err)
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fail(errors.New("no such user"))
-		}
-		fmt.Println("ok")
-		return 0
-	case "2fa-off":
-		if len(args) < 3 {
-			return usage()
-		}
-		id, err := userIDByName(a.db, args[2])
-		if err != nil {
-			return fail(err)
-		}
-		if err := clearTOTP(a.db, id); err != nil {
-			return fail(err)
-		}
-		fmt.Println("two-factor sign-in turned off for", args[2])
-		return 0
-	case "roles":
-		roles, err := listRoles(a.db)
-		if err != nil {
-			return fail(err)
-		}
-		for _, r := range roles {
-			b, _ := json.Marshal(r.Perms)
-			fmt.Printf("%-24s users=%-4d %s\n", r.Name, r.Users, b)
-		}
-		return 0
-	case "admin":
-		if len(args) < 4 {
-			return usage()
-		}
-		res, err := a.db.Exec(`UPDATE users SET is_admin=? WHERE username=?`, args[3] == "on", args[2])
-		if err != nil {
-			return fail(err)
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fail(errors.New("no such user"))
-		}
-		fmt.Println("ok")
-		return 0
+	if a != nil {
+		defer a.db.Close()
 	}
-	return usage()
+	switch err := c.run(a, rest); {
+	case errors.Is(err, errUsage):
+		return usage()
+	case errors.Is(err, errSilentFail):
+		return 1
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "%s: %v\n", c.name, err)
+		return 1
+	}
+	return 0
+}
+
+func openForCLI(n needs) (*App, error) {
+	if n == needNothing {
+		return nil, nil
+	}
+	cfg := loadConfig()
+	a, err := newApp(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if n == needStorage {
+		if a.stor, err = a.openStorage(cfg.StorageDir); err != nil {
+			a.db.Close()
+			return nil, err
+		}
+	}
+	return a, nil
+}
+
+// ---------- commands ----------
+
+func cmdBackup(a *App, args []string) error { return a.runBackup(args) }
+
+func cmdVerify(a *App, args []string) error {
+	ok, err := a.runVerify(args)
+	if err == nil && !ok {
+		return errSilentFail
+	}
+	return err
+}
+
+func cmdUserList(a *App, _ []string) error {
+	rows, err := a.db.Query(`SELECT u.username, u.is_admin, u.quota_bytes, u.disabled, COALESCE(r.name,'') FROM ` + userJoin + ` ORDER BY u.created_at`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, role string
+		var admin, disabled bool
+		var quota int64
+		if err := rows.Scan(&name, &admin, &quota, &disabled, &role); err != nil {
+			return err
+		}
+		if admin {
+			role = "admin"
+		}
+		q := "unlimited"
+		if quota > 0 {
+			q = size.Format(quota)
+		}
+		state := ""
+		if disabled {
+			state = " (disabled)"
+		}
+		fmt.Printf("%-24s %-16s quota=%s%s\n", name, role, q, state)
+	}
+	return rows.Err()
+}
+
+func cmdUserAdd(a *App, args []string) error {
+	pw := randToken(12)
+	admin := len(args) > 1 && args[1] == "--admin"
+	_, err := a.createUser(NewUser{Username: args[0], Password: pw, IsAdmin: admin, Quota: a.settings().DefaultQuota, MustChangePassword: true})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("created %s\ntemporary password: %s (must be changed at first login)\n", args[0], pw)
+	return nil
+}
+
+func cmdUserPasswd(a *App, args []string) error {
+	pw := randToken(12)
+	hash, err := hashPassword(pw)
+	if err != nil {
+		return err
+	}
+	if err := updateUser(a.db, args[0], `password_hash=?, must_change_password=1, disabled=0`, hash); err != nil {
+		return err
+	}
+	if err := endSessions(a.db, args[0]); err != nil {
+		return err
+	}
+	fmt.Printf("temporary password for %s: %s (must be changed at next login; account re-enabled)\n", args[0], pw)
+	return nil
+}
+
+func cmdUserEnable(enable bool) func(*App, []string) error {
+	return func(a *App, args []string) error {
+		if err := updateUser(a.db, args[0], `disabled=?`, !enable); err != nil {
+			return err
+		}
+		if !enable {
+			if err := endSessions(a.db, args[0]); err != nil {
+				return err
+			}
+		}
+		fmt.Println("ok")
+		return nil
+	}
+}
+
+func cmdUserAdmin(a *App, args []string) error {
+	var on bool
+	switch args[1] {
+	case "on":
+		on = true
+	case "off":
+	default:
+		return errUsage
+	}
+	if err := updateUser(a.db, args[0], `is_admin=?`, on); err != nil {
+		return err
+	}
+	fmt.Println("ok")
+	return nil
+}
+
+func cmdUserRole(a *App, args []string) error {
+	role, err := roleByName(a.db, args[1])
+	if err != nil {
+		return err
+	}
+	if err := updateUser(a.db, args[0], `role_id=?`, role.ID); err != nil {
+		return err
+	}
+	fmt.Println("ok")
+	return nil
+}
+
+func cmdUserRoles(a *App, _ []string) error {
+	roles, err := listRoles(a.db)
+	if err != nil {
+		return err
+	}
+	for _, r := range roles {
+		b, _ := json.Marshal(r.Perms)
+		fmt.Printf("%-24s users=%-4d %s\n", r.Name, r.Users, b)
+	}
+	return nil
+}
+
+func cmdUser2FAOff(a *App, args []string) error {
+	id, err := userIDByName(a.db, args[0])
+	if err != nil {
+		return err
+	}
+	if err := clearTOTP(a.db, id); err != nil {
+		return err
+	}
+	fmt.Println("two-factor sign-in turned off for", args[0])
+	return nil
+}
+
+// updateUser sets columns on a user found by name. set is a constant SQL
+// fragment from the caller; values always go in as parameters.
+func updateUser(q querier, username, set string, args ...any) error {
+	res, err := q.Exec(`UPDATE users SET `+set+` WHERE username=?`, append(args, username)...)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("no such user")
+	}
+	return nil
+}
+
+func endSessions(q querier, username string) error {
+	_, err := q.Exec(`DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)`, username)
+	return err
+}
+
+func userIDByName(q querier, name string) (string, error) {
+	var id string
+	err := q.QueryRow(`SELECT id FROM users WHERE username=?`, name).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errors.New("no such user")
+	}
+	return id, err
 }
 
 // healthcheck pings the local server; used by Docker's HEALTHCHECK (distroless has no curl).
-func healthcheck() int {
+func healthcheck() error {
 	addr := env("TOSSR_ADDR", ":8080")
 	if env("TOSSR_DOMAIN", "") != "" {
 		addr = env("TOSSR_HTTP_ADDR", ":80") // the HTTP side answers /healthz too
@@ -239,21 +316,11 @@ func healthcheck() int {
 	}
 	res, err := c.Get(scheme + "://" + addr + "/healthz")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return err
 	}
 	res.Body.Close()
 	if res.StatusCode != 200 {
-		return 1
+		return fmt.Errorf("status %d", res.StatusCode)
 	}
-	return 0
-}
-
-func userIDByName(q querier, name string) (string, error) {
-	var id string
-	err := q.QueryRow(`SELECT id FROM users WHERE username=?`, name).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", errors.New("no such user")
-	}
-	return id, err
+	return nil
 }
