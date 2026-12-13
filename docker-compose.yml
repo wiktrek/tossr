@@ -12,6 +12,8 @@ services:
     volumes:
       - tossr-data:/data
     environment:
+      TOSSR_DATA: /data # the volume above; keeps this section valid while the rest is commented out
+
       # Public server: your domain name. tossr gets an HTTPS certificate by itself.
       # The domain must point to this machine and ports 80 and 443 must be open.
       # TOSSR_DOMAIN: files.example.com
