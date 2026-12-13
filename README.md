@@ -137,3 +137,7 @@ The UI in [`web/`](web/) is React + TypeScript, built with Vite, and uses shadcn
 ./tossr &          # API on :8080
 make web-dev       # UI with hot reload on :5173, proxying /api to :8080
 ```
+
+## Versions
+
+The version is in `internal/version/version.go`. Change it with `scripts/set-version.sh X.Y.Z` (add `--tag` to commit and tag it). Admins see a notice when `main` on GitHub has a newer version.

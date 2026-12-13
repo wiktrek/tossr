@@ -183,7 +183,7 @@ func loadSecret(path string) ([]byte, error) {
 
 // Main runs the tossr command with the given arguments and returns its exit code.
 func Main(buildVersion string, args []string) int {
-	if buildVersion != "" && buildVersion != "dev" {
+	if buildVersion != "" {
 		version = buildVersion
 	}
 	if len(args) > 0 && args[0] != "serve" {

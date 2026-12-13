@@ -1,5 +1,5 @@
-VERSION ?= dev
-LDFLAGS := -s -w -X main.version=$(VERSION)
+VERSION ?= $(shell sed -n 's/^const Version = "\(.*\)"/\1/p' internal/version/version.go)
+LDFLAGS := -s -w
 
 .PHONY: build web web-dev run test release docker clean
 
