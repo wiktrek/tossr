@@ -84,7 +84,7 @@ func (a *App) handleTestWebhook(w http.ResponseWriter, r *http.Request, u *User)
 	}
 	m := webhook.Message{Test: true, DropTitle: body.Title, AppName: a.settings().AppName}
 	if id := r.PathValue("id"); id != "new" {
-		d, err := getDrop(a.db, `d.id=? AND d.user_id=?`, id, u.ID)
+		d, err := getDrop(a.db, id, u.ID)
 		if err != nil {
 			return err
 		}

@@ -1,12 +1,14 @@
-import { Clock, Folder, Inbox, Link as LinkIcon, LogOut, Monitor, Moon, Settings, Shield, Sun, type LucideIcon } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowUpCircle, ChevronsUpDown, Clock, Folder, FolderSearch, Inbox, Link as LinkIcon, LogOut, Monitor, Moon, Settings, Shield, Sun, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { fmtSize } from '@/lib/format';
-import { queryClient } from '@/lib/query';
+import { queries, queryClient } from '@/lib/query';
 import { Link, navigate } from '@/lib/router';
 import { displayName, setUser, useAppState } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import { Meter } from './common';
+import { MenuButton } from './menu';
 import { Button } from './ui/button';
 
 export async function logout() {
@@ -40,15 +42,73 @@ function NavItem({ href, icon: Ic, label, active }: { href: string; icon: Lucide
   return (
     <Link
       href={href}
+      title={label}
       className={cn(
         'flex items-center gap-2.5 rounded-sm px-2 py-1.5 hover:no-underline',
         active ? 'bg-select font-medium text-fg' : 'text-fg-2 hover:bg-surface-2 hover:text-fg',
       )}
     >
-      <Ic /><span className="max-lg:hidden">{label}</span>
+      <Ic className="flex-none" /><span className="truncate max-lg:hidden">{label}</span>
     </Link>
   );
 }
+
+// saved tag rules, listed under the main links
+function SmartFolders({ path }: { path: string }) {
+  const { data } = useQuery(queries.smartFolders());
+  if (!data?.length) return null;
+  return (
+    <>
+      <div className="mt-4 mb-1 px-2 text-xs font-medium text-fg-3 max-lg:hidden">Smart folders</div>
+      {data.map((s) => (
+        <NavItem key={s.id} href={`/smart/${s.id}`} icon={FolderSearch} label={s.name} active={path === `/smart/${s.id}`} />
+      ))}
+    </>
+  );
+}
+
+// account pages and sign-out, behind the user's name
+function UserMenu({ path }: { path: string }) {
+  const { user } = useAppState();
+  const update = useQuery({ ...queries.adminVersion(), enabled: !!user?.is_admin });
+  if (!user) return null;
+  const outdated = !!user.is_admin && !!update.data?.outdated;
+  const here = ['/settings', '/activity', '/admin'].some((p) => path.startsWith(p));
+  return (
+    <MenuButton
+      side="top" align="start"
+      items={() => [
+        { icon: Settings, label: 'Settings', action: () => navigate('/settings') },
+        { icon: Clock, label: 'Activity', action: () => navigate('/activity') },
+        user.is_admin && { icon: Shield, label: 'Administration', action: () => navigate('/admin') },
+        outdated && { icon: ArrowUpCircle, label: `Update to ${update.data!.latest}`, action: () => window.open(update.data!.url, '_blank', 'noopener') },
+        '-',
+        { icon: LogOut, label: 'Log out', action: logout },
+      ]}
+      trigger={
+        <button
+          title={displayName(user)}
+          className={cn(
+            'flex min-w-0 flex-1 items-center gap-2 rounded-sm px-2 py-1 text-left leading-[1.3] hover:bg-surface-2 max-lg:flex-none max-lg:p-1.5',
+            here && 'bg-select',
+          )}
+        >
+          <span className="relative max-lg:block lg:hidden"><Settings className="size-4" />{outdated ? <Dot /> : null}</span>
+          <span className="min-w-0 flex-1 max-lg:hidden">
+            <span className="block truncate">{displayName(user)}</span>
+            <span className="flex items-center gap-1.5 text-sm text-fg-3">
+              {user.is_admin ? 'Admin' : 'Member'}
+              {outdated ? <span className="text-warn">· update available</span> : null}
+            </span>
+          </span>
+          <ChevronsUpDown className="size-3.5 flex-none text-fg-3 max-lg:hidden" />
+        </button>
+      }
+    />
+  );
+}
+
+const Dot = () => <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-warn" />;
 
 export function Shell({ path, children }: { path: string; children: ReactNode }) {
   const { user, appName } = useAppState();
@@ -66,9 +126,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
           <NavItem href="/" icon={Folder} label="Files" active={on('/')} />
           <NavItem href="/drops" icon={Inbox} label="Drops" active={on('/drops')} />
           <NavItem href="/shares" icon={LinkIcon} label="Shared links" active={on('/shares')} />
-          <NavItem href="/activity" icon={Clock} label="Activity" active={on('/activity')} />
-          {user.is_admin ? <NavItem href="/admin" icon={Shield} label="Administration" active={on('/admin')} /> : null}
-          <NavItem href="/settings" icon={Settings} label="Settings" active={on('/settings')} />
+          <SmartFolders path={path} />
         </nav>
         <div className="flex-1" />
         <div className="px-2 py-2.5 text-sm text-fg-2 max-lg:hidden">
@@ -76,13 +134,9 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
           {user.quota ? <Meter pct={pct} className="mt-1.5 mb-1" /> : null}
           <div>{user.quota ? `${fmtSize(user.used)} of ${fmtSize(user.quota)}` : `${fmtSize(user.used)} used`}</div>
         </div>
-        <div className="mt-1 flex items-center gap-1 border-t pt-2.5 pl-2 max-lg:m-0 max-lg:border-t-0 max-lg:p-0">
-          <div className="min-w-0 flex-1 leading-[1.3] max-lg:hidden">
-            <div className="truncate">{displayName(user)}</div>
-            <div className="text-sm text-fg-3">{user.is_admin ? 'Admin' : 'Member'}</div>
-          </div>
+        <div className="mt-1 flex items-center gap-1 border-t pt-2.5 max-lg:m-0 max-lg:border-t-0 max-lg:p-0">
+          <UserMenu path={path} />
           <ThemeButton />
-          <Button variant="ghost" size="icon-sm" title="Log out" onClick={logout}><LogOut /></Button>
         </div>
       </aside>
       <main className="w-full max-w-[1180px] min-w-0 px-8 pt-[22px] pb-20 max-lg:px-4 max-lg:pt-4">{children}</main>

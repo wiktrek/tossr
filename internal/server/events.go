@@ -62,7 +62,12 @@ const eventSelect = `SELECT e.id, e.at, e.actor_id, COALESCE(ua.username,''), e.
 	e.kind, e.target, e.detail, e.ip
 	FROM events e LEFT JOIN users ua ON ua.id = e.actor_id LEFT JOIN users uo ON uo.id = e.owner_id`
 
-func (a *App) queryEvents(where string, args []any, r *http.Request) ([]*Event, error) {
+// queryEvents lists events involving userID (all events when it's empty).
+func (a *App) queryEvents(userID string, r *http.Request) ([]*Event, error) {
+	where, args := `1=1`, []any{}
+	if userID != "" {
+		where, args = `(e.owner_id=? OR e.actor_id=?)`, []any{userID, userID}
+	}
 	limit := 50
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 200 {
 		limit = n
@@ -106,7 +111,7 @@ func (a *App) queryEvents(where string, args []any, r *http.Request) ([]*Event, 
 
 // GET /api/activity — what happened in the user's account, and what they did.
 func (a *App) handleMyActivity(w http.ResponseWriter, r *http.Request, u *User) error {
-	ev, err := a.queryEvents(`(e.owner_id=? OR e.actor_id=?)`, []any{u.ID, u.ID}, r)
+	ev, err := a.queryEvents(u.ID, r)
 	if err != nil {
 		return err
 	}
@@ -115,11 +120,7 @@ func (a *App) handleMyActivity(w http.ResponseWriter, r *http.Request, u *User) 
 
 // GET /api/admin/activity?user=<id> — everything, optionally for one account.
 func (a *App) handleAdminActivity(w http.ResponseWriter, r *http.Request, _ *User) error {
-	where, args := `1=1`, []any{}
-	if id := r.URL.Query().Get("user"); id != "" {
-		where, args = `(e.owner_id=? OR e.actor_id=?)`, []any{id, id}
-	}
-	ev, err := a.queryEvents(where, args, r)
+	ev, err := a.queryEvents(r.URL.Query().Get("user"), r)
 	if err != nil {
 		return err
 	}

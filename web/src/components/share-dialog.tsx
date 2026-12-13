@@ -52,8 +52,8 @@ function ShareBody({ target }: { target: Target }) {
 
   const warn: string[] = [];
   if (open) {
-    if (folder && !pw && !+exp) warn.push('Anyone with this link can see everything in this folder, including files you add later.');
-    if (upload && !pw && !+exp) warn.push('They can also add files to it, using your storage, until you remove the link. Set an expiry or password.');
+    if (folder && !pw && !+exp) warn.push('Anyone with this link can see everything in this folder.');
+    if (upload && !pw && !+exp) warn.push('They can also upload files to it. Set an expiry or password.');
   }
 
   const changed = () => refresh(['shares']);

@@ -1,4 +1,4 @@
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+VERSION ?= dev
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
 .PHONY: build web web-dev run test release docker clean

@@ -1,38 +1,83 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
-  Download, Eye, Folder as FolderI, FolderInput, FolderPlus, FolderUp, LayoutGrid, Link as LinkIcon, List, MapPinOff, Pencil, Trash2, Upload, X,
+  CheckSquare, Download, Eye, Folder as FolderI, FolderInput, FolderOpen, FolderPlus, FolderSearch, FolderUp, LayoutGrid, Link as LinkIcon, List, MapPinOff,
+  Pencil, RefreshCw, Tags, Trash2, Upload, X,
 } from 'lucide-react';
 import { useEffect, useState, type DragEvent as ReactDragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Empty, FileThumb, fail, FolderIcon, SearchInput, Segmented, Tag, toast, useTitle } from '@/components/common';
 import { Button, buttonVariants, REVEAL } from '@/components/ui/button';
-import { MenuButton, type MenuItem } from '@/components/menu';
+import { ContextMenuHost, MenuButton, openContextMenu, type MenuItem } from '@/components/menu';
 import { confirmDialog, inputDialog } from '@/components/dialogs';
 import { pickFolder } from '@/components/folder-picker';
 import { previewDialog } from '@/components/preview';
 import { shareDialog } from '@/components/share-dialog';
+import {
+  cycleTag, deleteSmartFolder, emptyRule, renameSmartFolder, RuleSummary, ruleHasTags, ruleIsEmpty, smartFolderDialog, TagDots, TagFilter, TagList,
+  tagItemsDialog, tagMenu, tagSubmenu, useTagMap, type TagMap,
+} from '@/components/tags';
 import { uploads } from '@/components/uploads';
 import { api } from '@/lib/api';
 import { fmtDate, fmtSize, plural } from '@/lib/format';
 import { queries, refresh, refreshUsage } from '@/lib/query';
 import { Link, navigate, prefetch } from '@/lib/router';
 import { can } from '@/lib/store';
-import type { FileItem, Folder } from '@/lib/types';
+import type { FileItem, Folder, SmartFolder, TagInfo, TagRule } from '@/lib/types';
 import { filesFromDrop, pickFiles } from '@/lib/upload';
 import { actionsCell, card, hideSm, numCell, pageHead, pageLoading, table } from '@/lib/styles';
 import { cn } from '@/lib/utils';
 
 type Kind = 'folders' | 'files';
 
-const changed = () => refresh(['folder'], ['search'], ['tree']);
+const changed = () => refresh(['folder'], ['search'], ['tree'], ['smart']);
 
-async function newFolder(parentId: string) {
-  const name = await inputDialog('New folder', 'Name', '', { action: 'Create' });
-  if (!name) return;
-  try { await api('POST', '/api/folders', { parent_id: parentId || '', name }); changed(); } catch (e) { fail(e); }
+async function newFolder(parentId: string, initial = ''): Promise<Folder | null> {
+  const name = await inputDialog('New folder', 'Name', initial, { action: 'Create', placeholder: 'e.g. Invoices 2026' });
+  if (!name) return null;
+  try { const f = await api<Folder>('POST', '/api/folders', { parent_id: parentId || '', name }); changed(); return f; } catch (e) { fail(e); return null; }
+}
+
+// move items one by one; returns how many moved
+async function moveItems(folders: Folder[], files: FileItem[], dest: string) {
+  let moved = 0;
+  for (const [kind, it] of [...folders.map((f) => ['folders', f] as const), ...files.map((f) => ['files', f] as const)]) {
+    if (kind === 'folders' && it.id === dest) continue;
+    try { await api('PATCH', `/api/${kind}/${it.id}`, { folder_id: dest }); moved++; } catch (e) { fail(e); }
+  }
+  if (moved) changed();
+  return moved;
+}
+
+// make a folder and put the items in it; `parentId` undefined asks where
+async function moveIntoNewFolder(folders: Folder[], files: FileItem[], parentId?: string, name = '') {
+  const n = folders.length + files.length;
+  if (!n) return false;
+  let parent = parentId;
+  if (parent === undefined) {
+    const picked = await pickFolder('Where should the new folder go?', { action: 'Choose' });
+    if (picked === null) return false;
+    parent = picked;
+  }
+  const dest = await newFolder(parent, name);
+  if (!dest) return false;
+  const moved = await moveItems(folders, files, dest.id);
+  if (moved) toast(`Moved ${plural(moved, 'item')} into “${dest.name}”`, { action: { label: 'Open', onClick: () => goFolder(dest) } });
+  return moved > 0;
+}
+
+// a real folder holding everything a filter or smart folder lists right now
+async function gatherIntoFolder(folders: Folder[], files: FileItem[], name: string, parentId?: string) {
+  const n = folders.length + files.length;
+  if (!n) { toast('Nothing to move'); return; }
+  const ok = await confirmDialog(
+    `Move ${plural(n, 'item')} into a new folder?`,
+    'They leave the folders they’re in now and go together into one new folder. Their tags stay.',
+    { danger: false, label: 'Continue' },
+  );
+  if (ok) await moveIntoNewFolder(folders, files, parentId, name);
 }
 
 async function renameItem(kind: Kind, item: Folder | FileItem) {
-  const name = await inputDialog('Rename', 'New name', item.name);
+  const name = await inputDialog('Rename', 'New name', item.name, { placeholder: item.name });
   if (!name || name === item.name) return;
   try { await api('PATCH', `/api/${kind}/${item.id}`, { name }); changed(); } catch (e) { fail(e); }
 }
@@ -59,11 +104,15 @@ const open = (f: FileItem) => previewDialog(f, fileUrl(f));
 
 function folderMenu(f: Folder): MenuItem[] {
   return [
+    { icon: FolderOpen, label: 'Open', action: () => goFolder(f) },
+    can('organize') && { icon: FolderPlus, label: 'New folder inside…', action: () => newFolder(f.id) },
+    '-',
     can('share') && { icon: LinkIcon, label: 'Share link', action: () => shareDialog({ folder: f }) },
     { icon: Download, label: 'Download as zip', action: () => download(`/api/folders/${f.id}/zip`) },
     '-',
     can('organize') && { icon: Pencil, label: 'Rename', action: () => renameItem('folders', f) },
     can('organize') && { icon: FolderInput, label: 'Move', action: () => moveItem('folders', f) },
+    tagSubmenu({ folders: [f], files: [] }),
     '-',
     can('delete') && { icon: Trash2, label: 'Delete', danger: true, action: () => deleteItem('folders', f) },
   ];
@@ -78,6 +127,7 @@ function fileMenu(f: FileItem, isSearch: boolean): MenuItem[] {
     isSearch && f.folder_id ? { icon: FolderI, label: 'Show in folder', action: () => navigate(`/folder/${f.folder_id}`) } : null,
     can('organize') && { icon: Pencil, label: 'Rename', action: () => renameItem('files', f) },
     can('organize') && { icon: FolderInput, label: 'Move', action: () => moveItem('files', f) },
+    tagSubmenu({ folders: [], files: [f] }),
     can('upload') && cleanable(f) && { icon: MapPinOff, label: 'Remove location and camera details', action: () => cleanItem(f) },
     '-',
     can('delete') && { icon: Trash2, label: 'Delete', danger: true, action: () => deleteItem('files', f) },
@@ -291,9 +341,9 @@ function useDragMove(s: Selection & { clear: () => void }, folders: Folder[], fi
 
 type TileState = 'normal' | 'selected' | 'drop-target';
 
-function Tile({ state, onClick, onHover, preview, name, meta, items, select, drag }: {
-  state: TileState; onClick: (e: MouseEvent) => void; onHover?: () => void; preview: ReactNode; name: string; meta: string;
-  items: () => MenuItem[]; select: ReactNode; drag?: DragProps;
+function Tile({ state, onClick, onHover, onMenu, preview, name, meta, tags, items, select, drag }: {
+  state: TileState; onClick: (e: MouseEvent) => void; onHover?: () => void; onMenu: (e: MouseEvent) => void; preview: ReactNode; name: string; meta: string;
+  tags?: ReactNode; items: () => MenuItem[]; select: ReactNode; drag?: DragProps;
 }) {
   return (
     <div
@@ -304,7 +354,7 @@ function Tile({ state, onClick, onHover, preview, name, meta, items, select, dra
         state === 'selected' && 'border-brand shadow-[0_0_0_1px_var(--accent)]',
         state === 'drop-target' && 'border-brand shadow-[0_0_0_2px_var(--accent)]',
       )}
-      tabIndex={0} onClick={onClick} onMouseDown={noShiftText} onMouseEnter={onHover}
+      tabIndex={0} onClick={onClick} onMouseDown={noShiftText} onMouseEnter={onHover} onContextMenu={onMenu}
       onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Enter') onClick(e as unknown as MouseEvent); }}
     >
       <div className={cn(
@@ -325,7 +375,7 @@ function Tile({ state, onClick, onHover, preview, name, meta, items, select, dra
         {select}
       </div>
       <div className="flex items-center gap-1 py-1.5 pr-1 pl-2.5 text-md">
-        <div className="min-w-0 flex-1"><div className="truncate" title={name}>{name}</div><div className="text-sm text-fg-3">{meta}</div></div>
+        <div className="min-w-0 flex-1"><div className="truncate" title={name}>{name}</div><div className="flex items-center gap-1.5 text-sm text-fg-3">{meta}{tags}</div></div>
         <div onClick={stop}><MenuButton items={items} className={REVEAL} /></div>
       </div>
     </div>
@@ -334,16 +384,24 @@ function Tile({ state, onClick, onHover, preview, name, meta, items, select, dra
 
 const TILE_BOX = 'shadow-[0_1px_3px_rgba(0,0,0,.18)]';
 
-function Listing({ folders, files, isSearch, view, s, dnd }: {
-  folders: Folder[]; files: FileItem[]; isSearch: boolean; view: View; s: Selection; dnd: DragMove;
+// a right-click on an item: the selection's menu when the item is ticked along with others, else its own
+type MenuFor = (key: string, items: () => MenuItem[]) => (e: MouseEvent) => void;
+
+function Listing({ folders, files, isSearch, tagged, view, s, dnd, tags, onTag, menu, empty }: {
+  folders: Folder[]; files: FileItem[]; isSearch: boolean; tagged: boolean; view: View; s: Selection; dnd: DragMove;
+  tags: TagMap; onTag?: (id: string) => void; menu: MenuFor; empty?: ReactNode;
 }) {
   const dropOn = (f: Folder) => ({ ...dnd.source(dkey(f)), ...dnd.target(f.id, f.name) });
+  const onTagMenu = (t: TagInfo, e: MouseEvent) => openContextMenu(e, () => tagMenu(t, onTag));
   if (!folders.length && !files.length) {
     return (
       <div className={card}>
-        <Empty title={isSearch ? 'No matches' : 'Empty folder'}>
-          <p>{isSearch ? 'Search looks at file and folder names.' : can('upload') ? 'Drop files or folders onto this page to upload them.' : null}</p>
-        </Empty>
+        {empty || (
+          <Empty title={tagged && isSearch ? 'Nothing found with these tags' : isSearch ? 'No matches' : 'Empty folder'}>
+            <p>{tagged ? 'Tag items from their menu.'
+              : isSearch ? null : can('upload') ? 'Drop files here to upload.' : null}</p>
+          </Empty>
+        )}
       </div>
     );
   }
@@ -361,13 +419,13 @@ function Listing({ folders, files, isSearch, view, s, dnd }: {
     return (
       <div className="group/list grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2.5" data-selecting={selecting}>
         {folders.map((f) => (
-          <Tile key={f.id} state={tileState(dkey(f), f.id)} onClick={clickWith(s, dkey(f), () => goFolder(f))} drag={dropOn(f)}
-            onHover={() => hoverFolder(f)} preview={<FolderIcon />} name={f.name} meta={fmtDate(f.created_at, false)}
+          <Tile key={f.id} state={tileState(dkey(f), f.id)} onClick={clickWith(s, dkey(f), () => goFolder(f))} drag={dropOn(f)} onMenu={menu(dkey(f), () => folderMenu(f))}
+            onHover={() => hoverFolder(f)} preview={<FolderIcon />} name={f.name} meta={fmtDate(f.created_at, false)} tags={<TagDots ids={f.tags} byId={tags} />}
             items={() => folderMenu(f)} select={<SelectBox s={s} k={dkey(f)} label={f.name} className={TILE_BOX} />} />
         ))}
         {files.map((f) => (
-          <Tile key={f.id} state={tileState(fkey(f))} onClick={clickWith(s, fkey(f), () => open(f))} drag={dnd.source(fkey(f))}
-            preview={<FileThumb file={f} />} name={f.name} meta={fmtSize(f.size)}
+          <Tile key={f.id} state={tileState(fkey(f))} onClick={clickWith(s, fkey(f), () => open(f))} drag={dnd.source(fkey(f))} onMenu={menu(fkey(f), () => fileMenu(f, isSearch))}
+            preview={<FileThumb file={f} />} name={f.name} meta={fmtSize(f.size)} tags={<TagDots ids={f.tags} byId={tags} />}
             items={() => fileMenu(f, isSearch)} select={<SelectBox s={s} k={fkey(f)} label={f.name} className={TILE_BOX} />} />
         ))}
       </div>
@@ -389,9 +447,10 @@ function Listing({ folders, files, isSearch, view, s, dnd }: {
         </thead>
         <tbody>
           {folders.map((f) => (
-            <tr key={f.id} {...dropOn(f)} className={cn('cursor-pointer', rowState(dkey(f), f.id))} onClick={clickWith(s, dkey(f), () => goFolder(f))} onMouseDown={noShiftText} onMouseEnter={() => hoverFolder(f)}>
+            <tr key={f.id} {...dropOn(f)} className={cn('cursor-pointer', rowState(dkey(f), f.id))} onClick={clickWith(s, dkey(f), () => goFolder(f))} onMouseDown={noShiftText} onMouseEnter={() => hoverFolder(f)}
+              onContextMenu={menu(dkey(f), () => folderMenu(f))}>
               <td className={selCell}><SelectBox s={s} k={dkey(f)} label={f.name} /></td>
-              <td><div className={nameCell}><FolderIcon /><span className="truncate">{f.name}</span></div></td>
+              <td><div className={nameCell}><FolderIcon /><span className="truncate">{f.name}</span><TagList ids={f.tags} byId={tags} onPick={onTag} onMenu={onTagMenu} /></div></td>
               <td className={cn(numCell, hideSm)}>—</td>
               <td className={cn(numCell, hideSm)}>{fmtDate(f.created_at, false)}</td>
               <td className={actionsCell}>
@@ -403,13 +462,15 @@ function Listing({ folders, files, isSearch, view, s, dnd }: {
             </tr>
           ))}
           {files.map((f) => (
-            <tr key={f.id} {...dnd.source(fkey(f))} className={cn('cursor-pointer', rowState(fkey(f)))} onClick={clickWith(s, fkey(f), () => open(f))} onMouseDown={noShiftText}>
+            <tr key={f.id} {...dnd.source(fkey(f))} className={cn('cursor-pointer', rowState(fkey(f)))} onClick={clickWith(s, fkey(f), () => open(f))} onMouseDown={noShiftText}
+              onContextMenu={menu(fkey(f), () => fileMenu(f, isSearch))}>
               <td className={selCell}><SelectBox s={s} k={fkey(f)} label={f.name} /></td>
               <td>
                 <div className={nameCell}>
                   <FileThumb file={f} />
                   <span className="truncate" title={f.name}>{f.name}</span>
                   {f.drop_id ? <Tag title="Received through a drop">drop</Tag> : null}
+                  <TagList ids={f.tags} byId={tags} onPick={onTag} onMenu={onTagMenu} />
                 </div>
               </td>
               <td className={cn(numCell, hideSm)}>{fmtSize(f.size)}</td>
@@ -439,49 +500,64 @@ function SelectAll({ checked, indeterminate, onChange }: { checked: boolean; ind
   );
 }
 
-// actions for everything ticked
-function SelectionBar({ folders, files, onDone }: { folders: Folder[]; files: FileItem[]; onDone: () => void }) {
+// ---- actions on everything ticked: the bar above the list, and the right-click menu of a ticked item
+
+interface Picked { folders: Folder[]; files: FileItem[]; onDone: () => void; here: string }
+const what = ({ folders, files }: Picked) => (folders.length + files.length === 1 ? `“${(folders[0] || files[0]).name}”` : `${folders.length + files.length} items`);
+
+function downloadAll({ folders, files }: Picked) {
+  if (!folders.length && files.length === 1) return download(fileUrl(files[0]));
+  const p = new URLSearchParams();
+  if (files.length) p.set('files', files.map((f) => f.id).join(','));
+  if (folders.length) p.set('folders', folders.map((f) => f.id).join(','));
+  download(`/api/zip?${p}`);
+}
+
+async function moveAll(x: Picked) {
+  const dest = await pickFolder(`Move ${what(x)}`, { exclude: x.folders.length === 1 ? x.folders[0].id : null });
+  if (dest === null) return;
+  const moved = await moveItems(x.folders, x.files, dest);
+  if (moved) { toast(`Moved ${plural(moved, 'item')}`); x.onDone(); }
+}
+
+async function deleteAll(x: Picked) {
+  const { folders, files } = x;
+  const parts = [files.length && plural(files.length, 'file'), folders.length && `${plural(folders.length, 'folder')} with everything inside`].filter(Boolean);
+  if (!(await confirmDialog(`Delete ${what(x)}?`, `This permanently deletes ${parts.join(' and ')}. Share links to them will stop working.`))) return;
+  let gone = 0;
+  for (const f of folders) { try { await api('DELETE', `/api/folders/${f.id}`); gone++; } catch (e) { fail(e); } }
+  for (const f of files) { try { await api('DELETE', `/api/files/${f.id}`); gone++; } catch (e) { fail(e); } }
+  if (gone) { toast(`Deleted ${plural(gone, 'item')}`); changed(); refresh(['shares']); void refreshUsage(); x.onDone(); }
+}
+
+async function cleanAll(x: Picked) {
+  const photos = x.files.filter(cleanable);
+  const ok = await confirmDialog(
+    `Clean ${plural(photos.length, 'photo')}?`,
+    'This removes location, camera and other details stored inside the photos. The pictures themselves are unchanged. This can’t be undone.',
+    { danger: false, label: 'Remove details' },
+  );
+  if (ok) { await cleanFiles(photos); x.onDone(); }
+}
+
+function selectionMenu(x: Picked): MenuItem[] {
+  const items = { folders: x.folders, files: x.files };
+  return [
+    { icon: Download, label: 'Download as zip', action: () => downloadAll(x) },
+    '-',
+    can('organize') && { icon: FolderInput, label: 'Move…', action: () => moveAll(x) },
+    can('organize') && { icon: FolderPlus, label: 'Move into new folder…', action: async () => { if (await moveIntoNewFolder(x.folders, x.files, x.here)) x.onDone(); } },
+    tagSubmenu(items),
+    can('upload') && x.files.some(cleanable) && { icon: MapPinOff, label: 'Remove location and camera details', action: () => cleanAll(x) },
+    '-',
+    can('delete') && { icon: Trash2, label: `Delete ${what(x)}`, danger: true, action: () => deleteAll(x) },
+  ];
+}
+
+function SelectionBar(x: Picked) {
+  const { folders, files, onDone } = x;
   const n = folders.length + files.length;
   const photos = files.filter(cleanable);
-  const what = n === 1 ? `“${(folders[0] || files[0]).name}”` : `${n} items`;
-
-  const downloadAll = () => {
-    if (!folders.length && files.length === 1) return download(fileUrl(files[0]));
-    const p = new URLSearchParams();
-    if (files.length) p.set('files', files.map((f) => f.id).join(','));
-    if (folders.length) p.set('folders', folders.map((f) => f.id).join(','));
-    download(`/api/zip?${p}`);
-  };
-
-  async function moveAll() {
-    const dest = await pickFolder(`Move ${what}`, { exclude: folders.length === 1 ? folders[0].id : null });
-    if (dest === null) return;
-    let moved = 0;
-    for (const [kind, it] of [...folders.map((f) => ['folders', f] as const), ...files.map((f) => ['files', f] as const)]) {
-      if (kind === 'folders' && it.id === dest) continue;
-      try { await api('PATCH', `/api/${kind}/${it.id}`, { folder_id: dest }); moved++; } catch (e) { fail(e); }
-    }
-    if (moved) { toast(`Moved ${moved === 1 ? '1 item' : `${moved} items`}`); changed(); onDone(); }
-  }
-
-  async function deleteAll() {
-    const parts = [files.length && plural(files.length, 'file'), folders.length && `${plural(folders.length, 'folder')} with everything inside`].filter(Boolean);
-    if (!(await confirmDialog(`Delete ${what}?`, `This permanently deletes ${parts.join(' and ')}. Share links to them will stop working.`))) return;
-    let gone = 0;
-    for (const f of folders) { try { await api('DELETE', `/api/folders/${f.id}`); gone++; } catch (e) { fail(e); } }
-    for (const f of files) { try { await api('DELETE', `/api/files/${f.id}`); gone++; } catch (e) { fail(e); } }
-    if (gone) { toast(`Deleted ${gone === 1 ? '1 item' : `${gone} items`}`); changed(); refresh(['shares']); void refreshUsage(); onDone(); }
-  }
-
-  async function cleanAll() {
-    const ok = await confirmDialog(
-      `Clean ${plural(photos.length, 'photo')}?`,
-      'This removes location, camera and other details stored inside the photos. The pictures themselves are unchanged. This can’t be undone.',
-      { danger: false, label: 'Remove details' },
-    );
-    if (ok) { await cleanFiles(photos); onDone(); }
-  }
-
   return (
     <div
       className="sticky top-2 z-15 mb-3 flex items-center gap-1.5 rounded-md border border-border-strong bg-surface px-2 py-1.5 text-md font-medium shadow-[0_4px_16px_rgba(0,0,0,.08)] max-lg:top-14"
@@ -489,10 +565,11 @@ function SelectionBar({ folders, files, onDone }: { folders: Folder[]; files: Fi
     >
       <Button variant="ghost" size="icon-sm" title="Clear selection (Esc)" onClick={onDone}><X /></Button>
       <span className="min-w-0 flex-1">{`${n} selected`}</span>
-      <Button size="sm" onClick={downloadAll}><Download /><span className={hideSm}>Download</span></Button>
-      {can('organize') ? <Button size="sm" onClick={moveAll}><FolderInput /><span className={hideSm}>Move</span></Button> : null}
-      {can('upload') && photos.length ? <Button size="sm" onClick={cleanAll} title="Remove location and camera details"><MapPinOff /><span className={hideSm}>Clean photos</span></Button> : null}
-      {can('delete') ? <Button variant="danger" size="sm" onClick={deleteAll}><Trash2 /><span className={hideSm}>Delete</span></Button> : null}
+      <Button size="sm" onClick={() => downloadAll(x)}><Download /><span className={hideSm}>Download</span></Button>
+      {can('organize') ? <Button size="sm" onClick={() => moveAll(x)}><FolderInput /><span className={hideSm}>Move</span></Button> : null}
+      {can('organize') ? <Button size="sm" onClick={() => tagItemsDialog({ folders, files })}><Tags /><span className={hideSm}>Tag</span></Button> : null}
+      {can('upload') && photos.length ? <Button size="sm" onClick={() => cleanAll(x)} title="Remove location and camera details"><MapPinOff /><span className={hideSm}>Clean photos</span></Button> : null}
+      {can('delete') ? <Button variant="danger" size="sm" onClick={() => deleteAll(x)}><Trash2 /><span className={hideSm}>Delete</span></Button> : null}
     </div>
   );
 }
@@ -534,17 +611,67 @@ function useDebounced<T>(value: T, ms: number) {
   return v;
 }
 
+// the selection, dragging, right-click menus and selection bar shared by folders and smart folders
+function useItems(folders: Folder[], files: FileItem[], here: string) {
+  const selection = useSelection([...folders.map(dkey), ...files.map(fkey)]);
+  const dnd = useDragMove(selection, folders, files);
+  const picked: Picked = {
+    folders: folders.filter((f) => selection.sel.has(dkey(f))),
+    files: files.filter((f) => selection.sel.has(fkey(f))),
+    onDone: selection.clear,
+    here,
+  };
+  const menu: MenuFor = (key, items) => (e) => {
+    openContextMenu(e, selection.sel.has(key) && selection.sel.size > 1 ? () => selectionMenu(picked) : items);
+  };
+  return { selection, dnd, picked, menu };
+}
+
+const viewItems = (view: View, setView: (v: View) => void): MenuItem => ({
+  icon: view === 'list' ? LayoutGrid : List, label: view === 'list' ? 'Show as grid' : 'Show as list', action: () => setView(view === 'list' ? 'grid' : 'list'),
+});
+
+function useView(): [View, (v: View) => void] {
+  const [view, setView] = useState(readView);
+  return [view, (v) => { setView(v); saveView(v); }];
+}
+
+// right-clicks on the empty part of the page; items and the header have their own menus
+const onBackground = (items: () => MenuItem[]) => (e: MouseEvent) => {
+  const el = e.target as HTMLElement;
+  if (el.closest('tr, [draggable=true], a, button, input, [role=toolbar]')) return;
+  openContextMenu(e, items);
+};
+
+const dropOverlay = (over: boolean) => (
+  <div className={cn(
+    'pointer-events-none fixed inset-2 z-50 grid place-items-center rounded-md border-2 border-dashed border-brand bg-[color-mix(in_srgb,var(--bg)_70%,transparent)]',
+    over ? 'opacity-100' : 'opacity-0',
+  )}>
+    <div className="flex items-center gap-2 rounded-md border bg-surface px-4 py-2.5"><Upload />Drop to upload</div>
+  </div>
+);
+
 export function FilesPage({ folderId }: { folderId: string }) {
   const { data, error } = useQuery(queries.folder(folderId));
   const [search, setSearch] = useState('');
   const q = useDebounced(search.trim(), 220);
-  const found = useQuery({ ...queries.search(q), enabled: !!q, placeholderData: keepPreviousData });
-  const [view, setView] = useState(readView);
+  const [rule, setRule] = useState<TagRule>(emptyRule);
+  const { tags, byId: tagsById } = useTagMap();
+  // tags deleted elsewhere stop filtering
+  useEffect(() => {
+    if (!tags.length && !ruleHasTags(rule)) return;
+    const gone = [...rule.all, ...rule.any, ...rule.none].filter((id) => !tagsById[id]);
+    if (gone.length && tags.length) setRule((r) => gone.reduce((acc, id) => cycleTag(acc, id, 'off'), r));
+  }, [tags, tagsById, rule]);
+  const tagged = ruleHasTags(rule);
+  const filtering = !!q || tagged;
+  const found = useQuery({ ...queries.search(q, rule), enabled: filtering, placeholderData: keepPreviousData });
+  const [view, setView] = useView();
   const over = useDropUpload(folderId);
-  const shown = q && found.data ? { folders: found.data.folders, files: found.data.files, isSearch: true }
+  const shown = filtering && found.data ? { folders: found.data.folders, files: found.data.files, isSearch: true }
     : data ? { folders: data.folders, files: data.files, isSearch: false } : { folders: [], files: [], isSearch: false };
-  const selection = useSelection([...shown.folders.map(dkey), ...shown.files.map(fkey)]);
-  const dnd = useDragMove(selection, shown.folders, shown.files);
+  const { selection, dnd, picked, menu } = useItems(shown.folders, shown.files, folderId);
   useEffect(() => { if (found.error) fail(found.error); }, [found.error]);
   useTitle(data ? (data.path.length ? data.path[data.path.length - 1].name : 'Files') : undefined);
 
@@ -555,12 +682,35 @@ export function FilesPage({ folderId }: { folderId: string }) {
     const files = await pickFiles({ directory });
     void uploads.add(files.map((file) => ({ file, path: directory ? file.webkitRelativePath || '' : '' })), folderId);
   };
-  const selFolders = shown.folders.filter((f) => selection.sel.has(dkey(f)));
-  const selFiles = shown.files.filter((f) => selection.sel.has(fkey(f)));
   const last = data.path.length - 1;
+  const here = last >= 0 ? data.path[last].name : 'Files';
+  const pickTag = (id: string) => setRule((r) => cycleTag(r, id, 'in'));
+  const saveSmart = () => smartFolderDialog({ seed: { ...rule, q }, name: [...rule.all, ...rule.any].map((id) => tagsById[id]?.name).filter(Boolean).join(' + ') });
+
+  const pageMenu = (): MenuItem[] => [
+    can('organize') && { icon: FolderPlus, label: 'New folder…', action: () => newFolder(folderId) },
+    can('upload') && { icon: Upload, label: 'Upload files…', action: () => pick(false) },
+    can('upload') && { icon: FolderUp, label: 'Upload a folder…', action: () => pick(true) },
+    '-',
+    (shown.folders.length + shown.files.length > 0) && { icon: CheckSquare, label: 'Select all', action: () => selection.all(true) },
+    selection.active && { icon: X, label: 'Clear selection', action: selection.clear },
+    selection.active && { sub: selectionMenu(picked), label: `With ${what(picked)}`, icon: Tags },
+    '-',
+    tagged && can('organize') && { icon: FolderSearch, label: 'Save filter as smart folder…', action: saveSmart },
+    tagged && can('organize') && {
+      icon: FolderInput, label: 'Gather results into a new folder…',
+      action: () => gatherIntoFolder(shown.folders, shown.files, '', folderId),
+    },
+    can('organize') && { icon: FolderSearch, label: 'New smart folder…', action: () => smartFolderDialog({}) },
+    '-',
+    viewItems(view, setView),
+    { icon: RefreshCw, label: 'Refresh', action: () => { changed(); refresh(['tags']); } },
+    last >= 0 && { icon: Download, label: `Download “${here}” as zip`, action: () => download(`/api/folders/${folderId}/zip`) },
+  ];
 
   return (
-    <>
+    <div className="min-h-[calc(100vh-120px)]" onContextMenu={onBackground(pageMenu)}>
+      <ContextMenuHost />
       <div className={pageHead}>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center text-2xl font-semibold">
@@ -578,19 +728,89 @@ export function FilesPage({ folderId }: { folderId: string }) {
           </div>
         </div>
         <SearchInput className="w-[220px] max-lg:order-5 max-lg:w-full" placeholder="Search files" value={search} onChange={setSearch} />
-        <Segmented name="view" value={view} options={VIEWS} iconOnly onChange={(v) => { setView(v); saveView(v); }} />
+        <TagFilter tags={tags} rule={rule} onChange={setRule} onSave={saveSmart} />
+        <Segmented name="view" value={view} options={VIEWS} iconOnly onChange={setView} />
         {can('organize') ? <Button onClick={() => newFolder(folderId)}><FolderPlus /><span className={hideSm}>New folder</span></Button> : null}
         {can('upload') ? <Button size="icon" title="Upload a folder" onClick={() => pick(true)}><FolderUp /></Button> : null}
         {can('upload') ? <Button variant="primary" onClick={() => pick(false)}><Upload />Upload</Button> : null}
       </div>
-      {selection.active ? <SelectionBar folders={selFolders} files={selFiles} onDone={selection.clear} /> : null}
-      <Listing {...shown} view={view} s={selection} dnd={dnd} />
-      <div className={cn(
-        'pointer-events-none fixed inset-2 z-50 grid place-items-center rounded-md border-2 border-dashed border-brand bg-[color-mix(in_srgb,var(--bg)_70%,transparent)]',
-        over ? 'opacity-100' : 'opacity-0',
-      )}>
-        <div className="flex items-center gap-2 rounded-md border bg-surface px-4 py-2.5"><Upload />Drop to upload</div>
+      {tagged ? (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-md text-fg-2">
+          <span>Everything tagged</span>
+          <RuleSummary rule={rule} byId={tagsById} onRemove={(id) => setRule((r) => cycleTag(r, id, 'off'))} />
+          <span className="text-fg-3">{q ? `matching “${q}”, ` : ''}in all folders</span>
+          <Button variant="ghost" size="icon-sm" title="Stop filtering by tags" onClick={() => setRule((r) => ({ ...emptyRule(), q: r.q }))}><X /></Button>
+          <span className="flex-1" />
+          {can('organize') ? <Button size="sm" onClick={saveSmart}><FolderSearch /><span className={hideSm}>Save as smart folder</span></Button> : null}
+        </div>
+      ) : null}
+      {selection.active ? <SelectionBar {...picked} /> : null}
+      <Listing {...shown} tagged={tagged} view={view} s={selection} dnd={dnd} tags={tagsById} onTag={pickTag} menu={menu} />
+      {dropOverlay(over)}
+    </div>
+  );
+}
+
+// a saved tag rule: lists what matches it, from every folder
+export function SmartFolderPage({ id }: { id: string }) {
+  const { data, error } = useQuery(queries.smartFolder(id));
+  const { byId: tagsById } = useTagMap();
+  const [view, setView] = useView();
+  const [search, setSearch] = useState('');
+  const needle = search.trim().toLowerCase();
+  const match = <T extends { name: string }>(xs: T[]) => (needle ? xs.filter((x) => x.name.toLowerCase().includes(needle)) : xs);
+  const folders = match(data?.folders || []);
+  const files = match(data?.files || []);
+  const { selection, dnd, picked, menu } = useItems(folders, files, '');
+  useTitle(data?.smart.name);
+
+  if (error) return <div className={card}><Empty title="Can’t open this smart folder"><p>{error.message}</p></Empty></div>;
+  if (!data) return <div className={pageLoading} />;
+  const smart: SmartFolder = data.smart;
+  const remove = async () => { if (await deleteSmartFolder(smart)) navigate('/'); };
+  const smartMenu = (): MenuItem[] => [
+    can('organize') && { icon: Tags, label: 'Edit rule…', action: () => smartFolderDialog({ smart }) },
+    can('organize') && { icon: Pencil, label: 'Rename…', action: () => renameSmartFolder(smart) },
+    can('organize') && { icon: FolderInput, label: 'Gather into a real folder…', action: () => gatherIntoFolder(data.folders, data.files, smart.name) },
+    (folders.length + files.length > 0) && { icon: CheckSquare, label: 'Select all', action: () => selection.all(true) },
+    selection.active && { sub: selectionMenu(picked), label: `With ${what(picked)}`, icon: Tags },
+    '-',
+    viewItems(view, setView),
+    { icon: RefreshCw, label: 'Refresh', action: () => refresh(['smart']) },
+    '-',
+    can('organize') && { icon: Trash2, label: 'Delete smart folder', danger: true, action: remove },
+  ];
+
+  return (
+    <div className="min-h-[calc(100vh-120px)]" onContextMenu={onBackground(smartMenu)}>
+      <ContextMenuHost />
+      <div className={pageHead}>
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-2xl font-semibold">
+          <FolderSearch className="size-5! flex-none text-fg-3" />
+          <span className="truncate">{smart.name}</span>
+        </div>
+        <SearchInput className="w-[220px] max-lg:order-5 max-lg:w-full" placeholder="Filter by name" value={search} onChange={setSearch} />
+        <Segmented name="view" value={view} options={VIEWS} iconOnly onChange={setView} />
+        {can('organize') ? <Button onClick={() => smartFolderDialog({ smart })}><Pencil /><span className={hideSm}>Edit rule</span></Button> : null}
+        <MenuButton items={smartMenu} />
       </div>
-    </>
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-md text-fg-2">
+        <span>{smart.rule.kind === 'files' ? 'Files' : smart.rule.kind === 'folders' ? 'Folders' : 'Everything'}{ruleHasTags(smart.rule) ? ' tagged' : ''}</span>
+        <RuleSummary rule={smart.rule} byId={tagsById} />
+        <span className="text-fg-3">· {plural(data.folders.length + data.files.length, 'item')}</span>
+      </div>
+      {selection.active ? <SelectionBar {...picked} /> : null}
+      <Listing
+        folders={folders} files={files} isSearch tagged view={view} s={selection} dnd={dnd} tags={tagsById}
+        menu={menu}
+        empty={ruleIsEmpty(smart.rule) ? (
+          <Empty title="This smart folder has no rule"><p>Its tags were deleted. Edit it to pick new ones.</p></Empty>
+        ) : (
+          <Empty title={needle ? 'No matches' : 'Nothing matches yet'}>
+            <p>{needle ? 'Nothing here has that in its name.' : 'Tagged items show up here.'}</p>
+          </Empty>
+        )}
+      />
+    </div>
   );
 }

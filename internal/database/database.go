@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS shares (
 
 // Open opens (creating if needed) the database at path and applies pending migrations.
 func Open(path string) (*sql.DB, error) {
-	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=synchronous(NORMAL)&_txlock=immediate",
+	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_txlock=immediate",
 		url.PathEscape(path))
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -226,6 +226,59 @@ var migrations = []string{
 		expires_at INTEGER NOT NULL,
 		created_at INTEGER NOT NULL
 	);`,
+	// 13: tags that people put on their own files and folders
+	`CREATE TABLE tags (
+		id         TEXT PRIMARY KEY,
+		user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name       TEXT NOT NULL COLLATE NOCASE,
+		color      TEXT NOT NULL DEFAULT 'gray',
+		created_at INTEGER NOT NULL,
+		UNIQUE(user_id, name)
+	);
+	CREATE TABLE file_tags (
+		file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+		tag_id  TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+		PRIMARY KEY(file_id, tag_id)
+	) WITHOUT ROWID;
+	CREATE INDEX file_tags_tag ON file_tags(tag_id);
+	CREATE TABLE folder_tags (
+		folder_id TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+		tag_id    TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+		PRIMARY KEY(folder_id, tag_id)
+	) WITHOUT ROWID;
+	CREATE INDEX folder_tags_tag ON folder_tags(tag_id);`,
+	// 14: indexes for foreign keys (deletes cascade through them) and common lookups
+	`CREATE INDEX sessions_user ON sessions(user_id);
+	CREATE INDEX sessions_expires ON sessions(expires_at);
+	CREATE INDEX login_codes_user ON login_codes(user_id);
+	CREATE INDEX users_role ON users(role_id);
+	CREATE INDEX folders_parent_id ON folders(parent_id);
+	CREATE INDEX files_folder_id ON files(folder_id);
+	CREATE INDEX files_drop ON files(drop_id);
+	CREATE INDEX drops_user ON drops(user_id, created_at);
+	CREATE INDEX drops_folder ON drops(folder_id);
+	CREATE INDEX submissions_folder ON submissions(folder_id);
+	CREATE INDEX uploads_user ON uploads(user_id);
+	CREATE INDEX uploads_drop ON uploads(drop_id);
+	CREATE INDEX uploads_submission ON uploads(submission_id);
+	CREATE INDEX uploads_folder ON uploads(folder_id);
+	CREATE INDEX shares_user ON shares(user_id, created_at);
+	CREATE INDEX shares_file ON shares(file_id);
+	CREATE INDEX shares_folder ON shares(folder_id);
+	ANALYZE;`,
+	// 15: smart folders, saved tag rules that list matching files and folders from anywhere
+	`CREATE TABLE smart_folders (
+		id         TEXT PRIMARY KEY,
+		user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name       TEXT NOT NULL,
+		rule       TEXT NOT NULL,
+		created_at INTEGER NOT NULL
+	);
+	CREATE INDEX smart_folders_user ON smart_folders(user_id);`,
+	// 16: smart folders and searches list newest files first across all folders
+	`CREATE INDEX files_user_created ON files(user_id, created_at);
+	CREATE INDEX folders_user_name ON folders(user_id, name COLLATE NOCASE);
+	ANALYZE;`,
 }
 
 func migrate(db *sql.DB) error {

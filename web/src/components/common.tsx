@@ -242,7 +242,7 @@ export function QrButton({ url, name, ghost = false, reveal = false }: { url: st
 
 // ---- privacy
 
-export const METADATA_NOTE = 'Photos (JPEG, PNG, WebP) lose their location, camera and author details. Other files, such as PDFs, documents, videos and iPhone HEIC photos, are kept as they are and can still contain names or locations.';
+export const METADATA_NOTE = 'Works for JPEG, PNG and WebP. Other files are left as they are.';
 
 export const NO_PRIVACY: Required<Privacy> = { strip_metadata: false, random_names: false, hide_ip: false };
 

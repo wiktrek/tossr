@@ -88,6 +88,7 @@ export interface Folder {
   name: string;
   parent_id: string;
   created_at: number;
+  tags?: string[]; // tag ids
 }
 
 export interface FileItem {
@@ -100,6 +101,36 @@ export interface FileItem {
   thumb?: boolean;
   drop_id?: string;
   path?: string;
+  tags?: string[]; // tag ids
+}
+
+export type TagColorName = 'gray' | 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'purple' | 'pink';
+// one of the names, or a custom colour as #rrggbb
+export type TagColor = TagColorName | (string & {});
+
+export interface TagInfo {
+  id: string;
+  name: string;
+  color: TagColor;
+  files: number;
+  folders: number;
+  created_at: number;
+}
+
+// picks files and folders by tag, from anywhere: every tag in `all`, one or more in `any`, none in `none`
+export interface TagRule {
+  all: string[];
+  any: string[];
+  none: string[];
+  q: string; // name contains
+  kind: '' | 'files' | 'folders';
+}
+
+export interface SmartFolder {
+  id: string;
+  name: string;
+  rule: TagRule;
+  created_at: number;
 }
 
 export interface FolderListing {
@@ -291,4 +322,13 @@ export interface SecurityCheck {
 export interface UploadSlot {
   id: string;
   token: string;
+}
+
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  url: string;
+  outdated: boolean;
+  checked_at: number;
+  error?: string;
 }

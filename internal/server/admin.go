@@ -285,6 +285,7 @@ func (a *App) janitor(ctx context.Context) {
 }
 
 func (a *App) cleanup() {
+	defer a.db.Exec(`PRAGMA optimize`) // refresh query planner statistics
 	day := now() - 24*3600
 	exec := func(q string, args ...any) {
 		if _, err := a.db.Exec(q, args...); err != nil {
@@ -310,9 +311,9 @@ func (a *App) cleanup() {
 		for _, p := range stale {
 			exec(`DELETE FROM submissions WHERE id=?`, p.id)
 			if p.folder != "" {
-				exec(`DELETE FROM folders WHERE id=? AND NOT EXISTS (SELECT 1 FROM files WHERE folder_id=?)
-					AND NOT EXISTS (SELECT 1 FROM folders WHERE parent_id=?)
-					AND NOT EXISTS (SELECT 1 FROM drops WHERE folder_id=?)`, p.folder, p.folder, p.folder, p.folder)
+				exec(`DELETE FROM folders WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM files WHERE folder_id=?1)
+					AND NOT EXISTS (SELECT 1 FROM folders WHERE parent_id=?1)
+					AND NOT EXISTS (SELECT 1 FROM drops WHERE folder_id=?1)`, p.folder)
 			}
 		}
 	}
@@ -334,7 +335,13 @@ func (a *App) cleanup() {
 	}
 	// orphaned blobs (e.g. crash between rename and commit) and temp files
 	cutoff := time.Now().Add(-2 * time.Hour)
-	sweep := func(dir, table string) {
+	sweep := func(dir, known string) {
+		stmt, err := a.db.Prepare(known)
+		if err != nil {
+			log.Printf("cleanup: %v", err)
+			return
+		}
+		defer stmt.Close()
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return nil
@@ -343,8 +350,8 @@ func (a *App) cleanup() {
 			if err != nil || info.ModTime().After(cutoff) {
 				return nil
 			}
-			var n int
-			if err := a.db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE id=?`, d.Name()).Scan(&n); err == nil && n == 0 {
+			var ok bool
+			if err := stmt.QueryRow(d.Name()).Scan(&ok); err == nil && !ok {
 				_ = os.Remove(p)
 			}
 			return nil
@@ -352,9 +359,10 @@ func (a *App) cleanup() {
 	}
 	// an unmounted share looks empty, a half-mounted one may look partial
 	if a.stor.available.Load() {
-		sweep(a.stor.filesDir(), "files")
-		sweep(a.stor.thumbsDir(), "files")
-		sweep(a.stor.tmpDir(), "uploads")
+		const knownFile = `SELECT EXISTS(SELECT 1 FROM files WHERE id=?)`
+		sweep(a.stor.filesDir(), knownFile)
+		sweep(a.stor.thumbsDir(), knownFile)
+		sweep(a.stor.tmpDir(), `SELECT EXISTS(SELECT 1 FROM uploads WHERE id=?)`)
 		a.backfillThumbs()
 	}
 }

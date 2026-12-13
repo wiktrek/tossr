@@ -11,6 +11,7 @@ import { confirmDialog, openDialog, Modal } from '@/components/dialogs';
 import { folderPath, pickFolder } from '@/components/folder-picker';
 import { previewDialog } from '@/components/preview';
 import { api } from '@/lib/api';
+import { EXAMPLES, useExample } from '@/lib/examples';
 import { fmtSize, timeAgo, timeLeft, toLocalInput } from '@/lib/format';
 import { keys, queries, queryClient, refresh, refreshUsage } from '@/lib/query';
 import { Link, navigate } from '@/lib/router';
@@ -55,7 +56,7 @@ export function DropsPage() {
         {head}
         <div className={card}>
           <Empty title="No drops yet">
-            <p>A drop is a public upload link. People can send you files through it without an account, within limits you set.</p>
+            <p>A link people can use to send you files. No account needed.</p>
             {newBtn}
           </Empty>
         </div>
@@ -112,6 +113,8 @@ function initForm(d: Drop) {
 }
 
 function DropForm({ d, isNew, form, setForm }: { d: Drop; isNew: boolean; form: Form; setForm: (f: Form) => void }) {
+  const exDrop = useExample(EXAMPLES.drop);
+  const exTypes = useExample(EXAMPLES.types);
   const set = <K extends keyof Form>(k: K) => (v: Form[K]) => setForm({ ...form, [k]: v });
   const val = <K extends keyof Form>(k: K) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
   const [testing, setTesting] = useState(false);
@@ -136,7 +139,7 @@ function DropForm({ d, isNew, form, setForm }: { d: Drop; isNew: boolean; form: 
 
   return (
     <>
-      <Field label="Title"><Input value={form.title} onChange={val('title')} placeholder="e.g. Wedding photos" required maxLength={120} /></Field>
+      <Field label="Title"><Input value={form.title} onChange={val('title')} placeholder={`e.g. ${exDrop}`} required maxLength={120} /></Field>
       <Field label="Description"><Textarea rows={2} placeholder="Message for uploaders (optional)" value={form.description} onChange={val('description')} /></Field>
       <More summary="Limits & options" open={!isNew}>
         <div className="mt-3 flex flex-col gap-3.5">
@@ -153,7 +156,7 @@ function DropForm({ d, isNew, form, setForm }: { d: Drop; isNew: boolean; form: 
             <Field label="Max files per upload"><Input type="number" min="0" placeholder="No limit" value={form.maxFiles} onChange={val('maxFiles')} /></Field>
             <Field label="Total size"><SizeInput value={form.maxTotal} onChange={set('maxTotal')} /></Field>
             <Field label="Max uploads"><Input type="number" min="0" placeholder="No limit" value={form.maxSubs} onChange={val('maxSubs')} /></Field>
-            <Field label="Allowed types"><Input placeholder="Any, e.g. .pdf, image/*" value={form.types} onChange={val('types')} /></Field>
+            <Field label="Allowed types"><Input placeholder={`Any, e.g. ${exTypes}`} value={form.types} onChange={val('types')} /></Field>
             <Field label="Closes on"><Input type="datetime-local" value={form.expires} onChange={val('expires')} /></Field>
             <Field label="Password"><Input type="text" autoComplete="off" placeholder={d.has_password ? '•••••• (unchanged)' : 'None'} value={form.pw} onChange={val('pw')} /></Field>
             {d.has_password
@@ -168,14 +171,14 @@ function DropForm({ d, isNew, form, setForm }: { d: Drop; isNew: boolean; form: 
           </div>
         </div>
       </More>
-      {open ? <p className={noticeSmall}>Anyone who finds this link can upload as much as they like, for as long as the drop is open. Consider setting a total size, a closing date or a password.</p> : null}
+      {open ? <p className={noticeSmall}>Anyone with this link can upload without limits. Set a size limit, closing date or password.</p> : null}
       <More summary="Privacy" open={!!(d.strip_metadata || d.random_names || d.hide_ip)}>
         <div className="mt-3"><PrivacyChecks value={form.privacy} onChange={set('privacy')} /></div>
       </More>
       {can('webhooks') || d.webhook_url ? (
         <More summary="Notifications" open={!!d.webhook_url}>
           <div className="mt-3 flex flex-col gap-3">
-            <Field label="Webhook URL" hint="Called when someone finishes sending files. ntfy, Discord, Slack and Gotify URLs are recognised; anything else receives JSON.">
+            <Field label="Webhook URL" hint="Notified when someone finishes uploading. Works with ntfy, Discord, Slack, Gotify or any JSON endpoint.">
               <div className="flex gap-1.5">
                 <Input className="flex-1" type="url" placeholder="https://ntfy.sh/my-topic" value={form.hookUrl} onChange={val('hookUrl')} />
                 <Select auto value={form.hookFmt} onChange={val('hookFmt')}>
@@ -303,7 +306,7 @@ export function DropDetailPage({ id }: { id: string }) {
               </div>
             ) : null}
           </div>
-        )) : <div className={card}><Empty title="Nothing received yet"><p>Uploads sent through this link will appear here.</p></Empty></div>}
+        )) : <div className={card}><Empty title="Nothing received yet" /></div>}
       </div>
     </>
   );

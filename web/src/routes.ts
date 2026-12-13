@@ -6,6 +6,7 @@ import { can, getState } from './lib/store';
 export const loaders = {
   auth: () => import('./pages/auth'),
   files: () => import('./pages/files'),
+  smart: () => import('./pages/files'),
   drops: () => import('./pages/drops'),
   shares: () => import('./pages/shares'),
   activity: () => import('./pages/activity'),
@@ -33,6 +34,7 @@ const routes: RouteDef[] = [
   { re: /^\/change-password$/, kind: 'pending', page: 'auth' },
   { re: /^\/$/, kind: 'app', page: 'files', data: (_m, qc) => qc.prefetchQuery(queries.folder('')) },
   { re: /^\/folder\/([^/]+)$/, kind: 'app', page: 'files', data: (m, qc) => qc.prefetchQuery(queries.folder(m[1])) },
+  { re: /^\/smart\/([^/]+)$/, kind: 'app', page: 'smart', data: (m, qc) => qc.prefetchQuery(queries.smartFolder(m[1])) },
   { re: /^\/drops$/, kind: 'app', page: 'drops', data: (_m, qc) => qc.prefetchQuery(queries.drops()) },
   { re: /^\/drops\/([^/]+)$/, kind: 'app', page: 'drops', data: (m, qc) => qc.prefetchQuery(queries.drop(m[1])) },
   { re: /^\/shares$/, kind: 'app', page: 'shares', data: (_m, qc) => qc.prefetchQuery(queries.shares()) },
