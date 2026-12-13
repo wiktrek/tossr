@@ -16,11 +16,13 @@ docker compose up -d
 
 Open http://localhost:8080 and create the admin account.
 
-**On a public server:** point a domain at it, open ports 80 and 443, then in `docker-compose.yml`:
+Settings go in a `.env` file next to `docker-compose.yml`: run `cp .env.example .env` and uncomment what you need. Without one, the defaults are used.
 
-1. Set `TOSSR_DOMAIN` to your domain.
-2. Change the port mapping `8080:8080` to `80:80` and `443:443`.
-3. Run `docker compose run --rm tossr key`, paste the output into `TOSSR_ENCRYPTION_KEY`, and keep a copy somewhere safe.
+**On a public server:** point a domain at it and open ports 80 and 443, then:
+
+1. In `.env`, set `TOSSR_DOMAIN` to your domain.
+2. In `docker-compose.yml`, change the port mapping `8080:8080` to `80:80` and `443:443`.
+3. Run `docker compose run --rm tossr key`, paste the output into `TOSSR_ENCRYPTION_KEY` in `.env`, and keep a copy somewhere safe.
 
 tossr gets and renews its HTTPS certificate automatically.
 

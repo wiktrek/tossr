@@ -6,24 +6,15 @@ services:
     restart: unless-stopped
     ports:
       - "8080:8080"
-      # With TOSSR_DOMAIN, replace the line above with these two:
+      # With TOSSR_DOMAIN in .env, replace the line above with these two:
       # - "80:80"
       # - "443:443"
     volumes:
       - tossr-data:/data
-    environment:
-      TOSSR_DATA: /data # the volume above; keeps this section valid while the rest is commented out
-
-      # Public server: your domain name. tossr gets an HTTPS certificate by itself.
-      # The domain must point to this machine and ports 80 and 443 must be open.
-      # TOSSR_DOMAIN: files.example.com
-
-      # Recommended: keep the encryption key outside the data volume.
-      # Create one with: docker compose run --rm tossr key
-      # TOSSR_ENCRYPTION_KEY: paste-the-key-here
-
-      # Behind your own reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel):
-      # TOSSR_TRUST_PROXY: "true"
+    # Settings: copy .env.example to .env and edit it. Without a .env the defaults are used.
+    env_file:
+      - path: .env
+        required: false
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -31,11 +22,9 @@ services:
 volumes:
   tossr-data:
 
-# Files on a NAS: mount the share as a volume and point TOSSR_STORAGE at it.
+# Files on a NAS: mount the share as a volume and set TOSSR_STORAGE=/storage in .env.
 #   volumes:            (under the tossr service)
 #     - nas-files:/storage
-#   environment:
-#     TOSSR_STORAGE: /storage
 # and at the bottom:
 #   nas-files:
 #     driver: local
