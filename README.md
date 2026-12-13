@@ -1,7 +1,8 @@
-# tossr
+# Tossr
+> [!CAUTION]
+> Vibe-coded slop for now (I have to review the code). It should be fine but keep that in mind if you have any issues please submit them using github issues.
 
 Self-hosted file storage. Keep your files in one place, share them with links, and let people send you files without an account.
-
 - **Files**: folders, previews, thumbnails, search, zip download.
 - **Drops**: public upload pages (`/d/name`) with size, type, count and date limits, plus optional webhooks (ntfy, Discord, Slack, Gotify, JSON).
 - **Share links**: password, expiry, download limit, QR code. Folder links can also accept uploads.
