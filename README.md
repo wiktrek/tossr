@@ -145,3 +145,7 @@ The version is in `internal/version/version.go`. Change it with `scripts/set-ver
 ### Public upload scanning
 
 Set `TOSSR_CLAMAV=clamd:3310` to scan Drops and writable share uploads before publishing. Use a private network because clamd receives plaintext. Match its stream and scan limits to your upload limits. Scanner errors block completion. Leave unset to disable.
+
+### Quick Send
+
+Drop files on /send to copy a direct download link. One-time links are consumed by the first GET, including link scanners. Files remain in Files until hourly cleanup, even if renamed or moved. Links expire after one or 24 hours from upload start.

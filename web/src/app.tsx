@@ -19,6 +19,7 @@ const FilesPage = page('files', 'FilesPage');
 const SmartFolderPage = page('smart', 'SmartFolderPage');
 const DropsPage = page('drops', 'DropsPage');
 const DropDetailPage = page('drops', 'DropDetailPage');
+const SendPage = page('send', 'SendPage');
 const SharesPage = page('shares', 'SharesPage');
 const ActivityPage = page('activity', 'ActivityPage');
 const SettingsPage = page('settings', 'SettingsPage');
@@ -63,6 +64,7 @@ function Routed() {
     case 'files': content = <FilesPage key={m[1] || ''} folderId={m[1] || ''} />; break;
     case 'smart': content = <SmartFolderPage key={m[1]} id={m[1]} />; break;
     case 'drops': content = m[1] ? <DropDetailPage key={m[1]} id={m[1]} /> : <DropsPage />; break;
+    case 'send': content = <SendPage />; break;
     case 'shares': content = <SharesPage />; break;
     case 'activity': content = <ActivityPage />; break;
     case 'settings': content = <SettingsPage />; break;

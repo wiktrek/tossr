@@ -70,7 +70,9 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request, f *File, inline 
 	if ctype != "application/pdf" {
 		h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox")
 	}
-	h.Set("Cache-Control", "private, max-age=3600")
+	if h.Get("Cache-Control") == "" {
+		h.Set("Cache-Control", "private, max-age=3600")
+	}
 	http.ServeContent(w, r, "", time.Unix(f.CreatedAt, 0), fh)
 	return nil
 }
