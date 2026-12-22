@@ -141,3 +141,7 @@ make web-dev       # UI with hot reload on :5173, proxying /api to :8080
 ## Versions
 
 The version is in `internal/version/version.go`. Change it with `scripts/set-version.sh X.Y.Z` (add `--tag` to commit and tag it). Admins see a notice when `main` on GitHub has a newer version.
+
+### Public upload scanning
+
+Set `TOSSR_CLAMAV=clamd:3310` to scan Drops and writable share uploads before publishing. Use a private network because clamd receives plaintext. Match its stream and scan limits to your upload limits. Scanner errors block completion. Leave unset to disable.

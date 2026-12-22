@@ -201,7 +201,7 @@ func (a *App) handleCreateSubmission(w http.ResponseWriter, r *http.Request) err
 	}
 	slots := make([]*uploadSlot, 0, len(body.Files))
 	for _, f := range body.Files {
-		s, err := a.createUploadSlot(tx, d.UserID, dest, d.ID, subID, sanitizeName(f.Name), f.Size, d.privacy)
+		s, err := a.createUploadSlot(tx, d.UserID, dest, d.ID, subID, sanitizeName(f.Name), f.Size, true, d.privacy)
 		if err != nil {
 			return err
 		}
