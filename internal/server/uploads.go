@@ -351,6 +351,11 @@ func (a *App) finalizeUpload(up *uploadRow) (*File, error) {
 		f.ID, f.UserID, nullable(f.FolderID), f.Name, f.Size, f.Mime, nullable(f.DropID), nullable(f.SubmissionID), f.CreatedAt, up.ID); err != nil {
 		return nil, err
 	}
+	if up.DropID != "" && ownerActive(tx, up.UserID, "organize") {
+		if _, err := tx.Exec("INSERT INTO file_tags(file_id,tag_id) SELECT ?,tag_id FROM drop_tags WHERE drop_id=?", f.ID, up.DropID); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := tx.Exec(`DELETE FROM uploads WHERE id=?`, up.ID); err != nil {
 		return nil, err
 	}

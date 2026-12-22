@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Copy, ExternalLink, Folder as FolderI, Inbox, Mail, Pause, Pencil, Play, Plus, Trash2, X } from 'lucide-react';
+import { CheckCircle, Copy, ExternalLink, Folder as FolderI, Inbox, Mail, Pause, Pencil, Play, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import {
   Badge, Check, copyText, Empty, fail, Field, FileThumb, FolderIcon, LinkBox, More, NO_PRIVACY, PrivacyChecks, SizeInput, toast, useTitle,
@@ -100,6 +100,7 @@ const NEW_DROP = { title: '', description: '', slug: '', active: true, allow_mes
 type Form = ReturnType<typeof initForm>;
 function initForm(d: Drop) {
   return {
+    brand: d.brand || '', tagIds: d.tag_ids || [],
     title: d.title, description: d.description, slug: d.slug, folderId: d.folder_id || '',
     folderLabel: d.folder_id ? (d.folder_path || []).join(' / ') || 'Chosen folder' : 'Drops / <title>',
     maxFile: d.max_file_size || 0, maxTotal: d.max_total_size || 0,
@@ -113,6 +114,7 @@ function initForm(d: Drop) {
 }
 
 function DropForm({ d, isNew, form, setForm }: { d: Drop; isNew: boolean; form: Form; setForm: (f: Form) => void }) {
+  const { data: tags = [] } = useQuery(queries.tags());
   const exDrop = useExample(EXAMPLES.drop);
   const exTypes = useExample(EXAMPLES.types);
   const set = <K extends keyof Form>(k: K) => (v: Form[K]) => setForm({ ...form, [k]: v });
@@ -139,6 +141,11 @@ function DropForm({ d, isNew, form, setForm }: { d: Drop; isNew: boolean; form: 
 
   return (
     <>
+      <Field label="Display brand"><Input value={form.brand} onChange={val('brand')} placeholder="Organization or team" maxLength={120} /></Field>
+      {can('organize') && tags.length > 0 && <Field label="Tag incoming files">
+        <div className="flex flex-wrap gap-3">{tags.map(t => <Check key={t.id} label={t.name} checked={form.tagIds.includes(t.id)}
+          onChange={v => set('tagIds')(v ? [...form.tagIds, t.id] : form.tagIds.filter(id => id !== t.id))} />)}</div>
+      </Field>}
       <Field label="Title"><Input value={form.title} onChange={val('title')} placeholder={`e.g. ${exDrop}`} required maxLength={120} /></Field>
       <Field label="Description"><Textarea rows={2} placeholder="Message for uploaders (optional)" value={form.description} onChange={val('description')} /></Field>
       <More summary="Limits & options" open={!isNew}>
@@ -200,6 +207,7 @@ function DropEditor({ drop, close }: { drop: Drop | null; close: () => void }) {
   const [form, setForm] = useState(() => initForm(d));
   async function save() {
     const payload: Record<string, unknown> = {
+      brand: form.brand, tag_ids: form.tagIds,
       title: form.title, description: form.description, slug: form.slug.trim().toLowerCase(), folder_id: form.folderId,
       max_file_size: form.maxFile, max_total_size: form.maxTotal,
       max_files: +form.maxFiles || 0, max_submissions: +form.maxSubs || 0, allowed_types: form.types,
@@ -234,6 +242,9 @@ export function DropDetailPage({ id }: { id: string }) {
   const editable = can('drops');
   const reload = () => refresh(keys.drops);
 
+  async function review(id: string, decision: string) {
+    try { await api('PATCH', `/api/submissions/${id}`, { decision }); reload(); } catch (e) { fail(e); }
+  }
   async function toggle() {
     try {
       await api('PUT', `/api/drops/${d.id}`, { ...d, active: !d.active, password: undefined });
@@ -278,10 +289,12 @@ export function DropDetailPage({ id }: { id: string }) {
                 </div>
                 <div className="text-sm text-fg-3">
                   {`${timeAgo(s.created_at)} · ${s.file_count} file${s.file_count !== 1 ? 's' : ''} · ${fmtSize(s.total_size)}`}
-                  {s.status === 'pending' ? ' · incomplete' : ''}
+                  {s.status === 'pending' ? ' · incomplete' : ' · ' + (s.decision || 'Awaiting review')}
                 </div>
               </div>
               <MenuButton items={() => [
+                can('drops') && s.status === 'complete' && s.decision !== 'approved' && { icon: CheckCircle, label: 'Approve', action: () => review(s.id, 'approved') },
+                can('drops') && s.status === 'complete' && s.decision !== 'rejected' && { icon: X, label: 'Reject and keep files', action: () => review(s.id, 'rejected') },
                 s.folder_id ? { icon: FolderI, label: 'Open folder', action: () => navigate(`/folder/${s.folder_id}`) } : null,
                 s.email ? { icon: Mail, label: 'Copy email', action: () => copyText(s.email!, 'Email') } : null,
                 '-',

@@ -30,6 +30,7 @@ interface RouteDef {
 }
 
 const routes: RouteDef[] = [
+  { re: /^\/receipt\/([^/]+)$/, kind: "public", page: "publicDrop" },
   { re: /^\/devices$/, kind: "app", page: "devices" },
   { re: /^\/receive$/, kind: "public", page: "devices" },
   { re: /^\/send$/, kind: "app", page: "send" },
