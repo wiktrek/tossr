@@ -280,6 +280,14 @@ var migrations = []string{
 	CREATE INDEX folders_user_name ON folders(user_id, name COLLATE NOCASE);
 	ANALYZE;`,
 	`ALTER TABLE uploads ADD COLUMN public_upload INTEGER NOT NULL DEFAULT 1;`,
+	`CREATE TABLE transfers (
+ token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ expires INTEGER NOT NULL, once_only INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0
+);
+ALTER TABLE uploads ADD COLUMN transfer TEXT REFERENCES transfers(token) ON DELETE CASCADE;
+ALTER TABLE files ADD COLUMN transfer TEXT REFERENCES transfers(token) ON DELETE CASCADE;
+CREATE INDEX transfer_files ON files(transfer);
+CREATE INDEX transfer_slots ON uploads(transfer);`,
 }
 
 func migrate(db *sql.DB) error {

@@ -285,6 +285,7 @@ func (a *App) janitor(ctx context.Context) {
 }
 
 func (a *App) cleanup() {
+	a.expireTransfers()
 	defer a.db.Exec(`PRAGMA optimize`) // refresh query planner statistics
 	day := now() - 24*3600
 	exec := func(q string, args ...any) {
