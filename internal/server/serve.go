@@ -48,6 +48,9 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request, f *File, inline 
 		return err
 	}
 	defer fh.Close()
+	if inline && r.URL.Query().Get("archive") == "1" {
+		return listArchive(w, fh, f.Size)
+	}
 	// authenticate the first segment before committing to a 200 response
 	if _, err := fh.Read(make([]byte, 1)); err != nil && f.Size > 0 {
 		return errf(500, "file failed its integrity check (wrong encryption key or damaged data)")
@@ -199,4 +202,32 @@ func (a *App) handleZipSelection(w http.ResponseWriter, r *http.Request, u *User
 	a.logEvent(r, Event{Actor: u.ID, Kind: "selection_downloaded", Target: "Files",
 		Detail: map[string]any{"files": len(out), "items": len(fileIDs) + len(folderIDs)}})
 	return a.serveZip(w, "tossr-"+time.Now().Format("2006-01-02"), out)
+}
+
+// zip.NewReader only needs the directory. Bound metadata reads even on malformed archives.
+type zipDirectory struct {
+	io.ReadSeeker
+	remaining int
+}
+
+func (d *zipDirectory) ReadAt(p []byte, off int64) (int, error) {
+	if len(p) > d.remaining {
+		return 0, errors.New("archive directory too large")
+	}
+	d.remaining -= len(p)
+	if _, err := d.Seek(off, io.SeekStart); err != nil {
+		return 0, err
+	}
+	return io.ReadFull(d, p)
+}
+func listArchive(w http.ResponseWriter, src io.ReadSeeker, size int64) error {
+	z, err := zip.NewReader(&zipDirectory{src, 4 << 20}, size)
+	if err != nil || len(z.File) > 10000 {
+		return errf(422, "Invalid or oversized ZIP directory")
+	}
+	entries := make([]string, 0, len(z.File))
+	for _, f := range z.File {
+		entries = append(entries, f.Name+"  ("+strconv.FormatUint(f.UncompressedSize64, 10)+" bytes)")
+	}
+	return writeJSON(w, 200, entries)
 }
