@@ -91,7 +91,10 @@ export function PublicSharePage({ token }: { token: string }) {
         ) : null}
         <div className="mt-[18px] flex flex-col gap-3">
           {single ? (
-            <a className={BIG_BUTTON} href={fileUrl(single)}><Download />{`Download · ${fmtSize(single.size)}`}</a>
+            <>
+              {previewKind(single) === "zip" && <Button onClick={() => previewDialog(single, fileUrl(single))}>View ZIP contents</Button>}
+              <a className={BIG_BUTTON} href={fileUrl(single)}><Download />{`Download · ${fmtSize(single.size)}`}</a>
+            </>
           ) : (
             <>
               {info.files.length > 1 ? <a className={BIG_BUTTON} href={`/api/p/shares/${t}/zip${q}`}><Download />{`Download all as zip · ${fmtSize(info.total_size)}`}</a> : null}

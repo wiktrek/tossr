@@ -334,7 +334,7 @@ func (a *App) handlePublicShareFile(w http.ResponseWriter, r *http.Request) erro
 	for _, f := range files {
 		if f.ID == r.PathValue("file") {
 			inline := r.URL.Query().Get("inline") == "1"
-			if _, previewable := inlineSafe(f.Mime); !inline || !previewable {
+			if _, previewable := inlineSafe(f.Mime); !inline || (!previewable && r.URL.Query().Get("archive") != "1") {
 				// ?inline=1 on a type that can't be previewed is an ordinary
 				// download and must not get around the link's download limit
 				a.countDownload(r, s, f.Name)
