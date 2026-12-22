@@ -35,7 +35,7 @@ type uploadSlot struct {
 type uploadRow struct {
 	ID, TokenHash, UserID, FolderID, DropID, SubmissionID, Name string
 	Size, Received                                              int64
-	StripMetadata                                               bool
+	StripMetadata, Public                                       bool
 }
 
 // privacy options for uploads, set by the owner of a drop or link
@@ -45,13 +45,13 @@ type privacy struct {
 	HideIP        bool `json:"hide_ip"`        // don't record the sender's address or device
 }
 
-func (a *App) createUploadSlot(q querier, userID, folderID, dropID, submissionID, name string, size int64, p privacy) (*uploadSlot, error) {
+func (a *App) createUploadSlot(q querier, userID, folderID, dropID, submissionID, name string, size int64, public bool, p privacy) (*uploadSlot, error) {
 	s := &uploadSlot{ID: newID(), Token: randToken(24), Name: name}
 	if p.RandomNames {
 		name = randomFileName(name)
 	}
-	_, err := q.Exec(`INSERT INTO uploads(id, token_hash, user_id, folder_id, drop_id, submission_id, name, size, received, created_at, strip_metadata)
-		VALUES(?,?,?,?,?,?,?,?,0,?,?)`, s.ID, hashToken(s.Token), userID, nullable(folderID), nullable(dropID), nullable(submissionID), name, size, now(), p.StripMetadata)
+	_, err := q.Exec(`INSERT INTO uploads(id, token_hash, user_id, folder_id, drop_id, submission_id, name, size, received, created_at, strip_metadata, public_upload)
+		VALUES(?,?,?,?,?,?,?,?,0,?,?,?)`, s.ID, hashToken(s.Token), userID, nullable(folderID), nullable(dropID), nullable(submissionID), name, size, now(), p.StripMetadata, public)
 	return s, err
 }
 
@@ -116,7 +116,7 @@ func (a *App) handleInitUpload(w http.ResponseWriter, r *http.Request, u *User) 
 				return err
 			}
 		}
-		s, err := a.createUploadSlot(tx, u.ID, folder, "", "", sanitizeName(f.Name), f.Size, privacy{StripMetadata: u.StripMetadata})
+		s, err := a.createUploadSlot(tx, u.ID, folder, "", "", sanitizeName(f.Name), f.Size, false, privacy{StripMetadata: u.StripMetadata})
 		if err != nil {
 			return err
 		}
@@ -170,8 +170,8 @@ func (a *App) lockUpload(id string) func() {
 
 func (a *App) loadUpload(id, token string) (*uploadRow, error) {
 	u := &uploadRow{}
-	err := a.db.QueryRow(`SELECT id, token_hash, user_id, COALESCE(folder_id,''), COALESCE(drop_id,''), COALESCE(submission_id,''), name, size, received, strip_metadata
-		FROM uploads WHERE id=?`, id).Scan(&u.ID, &u.TokenHash, &u.UserID, &u.FolderID, &u.DropID, &u.SubmissionID, &u.Name, &u.Size, &u.Received, &u.StripMetadata)
+	err := a.db.QueryRow(`SELECT id, token_hash, user_id, COALESCE(folder_id,''), COALESCE(drop_id,''), COALESCE(submission_id,''), name, size, received, strip_metadata, public_upload
+		FROM uploads WHERE id=?`, id).Scan(&u.ID, &u.TokenHash, &u.UserID, &u.FolderID, &u.DropID, &u.SubmissionID, &u.Name, &u.Size, &u.Received, &u.StripMetadata, &u.Public)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !tokenMatches(token, u.TokenHash)) {
 		return nil, errf(404, "upload not found or expired")
 	}
@@ -239,6 +239,11 @@ func (a *App) handleChunk(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	fh.Close()
+	if addr := os.Getenv("TOSSR_CLAMAV"); up.Public && addr != "" {
+		if err := a.scanPublic(addr, up); err != nil {
+			return err
+		}
+	}
 	f, err := a.finalizeUpload(up)
 	if err != nil {
 		return err

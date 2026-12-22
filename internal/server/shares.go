@@ -269,7 +269,7 @@ func (a *App) handlePublicShareUpload(w http.ResponseWriter, r *http.Request) er
 				return err
 			}
 		}
-		slot, err := a.createUploadSlot(tx, s.UserID, folder, "", "", sanitizeName(f.Name), f.Size, s.privacy)
+		slot, err := a.createUploadSlot(tx, s.UserID, folder, "", "", sanitizeName(f.Name), f.Size, true, s.privacy)
 		if err != nil {
 			return err
 		}

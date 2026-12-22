@@ -279,6 +279,7 @@ var migrations = []string{
 	`CREATE INDEX files_user_created ON files(user_id, created_at);
 	CREATE INDEX folders_user_name ON folders(user_id, name COLLATE NOCASE);
 	ANALYZE;`,
+	`ALTER TABLE uploads ADD COLUMN public_upload INTEGER NOT NULL DEFAULT 1;`,
 }
 
 func migrate(db *sql.DB) error {
