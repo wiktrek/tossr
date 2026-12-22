@@ -288,6 +288,12 @@ ALTER TABLE uploads ADD COLUMN transfer TEXT REFERENCES transfers(token) ON DELE
 ALTER TABLE files ADD COLUMN transfer TEXT REFERENCES transfers(token) ON DELETE CASCADE;
 CREATE INDEX transfer_files ON files(transfer);
 CREATE INDEX transfer_slots ON uploads(transfer);`,
+	`CREATE TABLE devices (
+ id TEXT PRIMARY KEY, secret TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ name TEXT NOT NULL, seen INTEGER NOT NULL, expires INTEGER NOT NULL
+);
+ALTER TABLE transfers ADD COLUMN device TEXT;
+CREATE INDEX device_transfers ON transfers(device);`,
 }
 
 func migrate(db *sql.DB) error {
