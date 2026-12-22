@@ -218,6 +218,13 @@ func (a *App) handleChunk(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || offset != up.Received {
 		return &apiError{Code: 409, Msg: "offset mismatch", Data: map[string]any{"received": up.Received}}
 	}
+	// Retrying a failed scan must preserve the final partial segment.
+	if offset > 0 && offset == up.Size {
+		if n, _ := r.Body.Read(make([]byte, 1)); n != 0 {
+			return errf(413, "chunk too large")
+		}
+		return a.finishUpload(w, up)
+	}
 	remaining := up.Size - up.Received
 	limit := min(remaining, a.settings().ChunkSize)
 
@@ -262,6 +269,10 @@ func (a *App) handleChunk(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	fh.Close()
+	return a.finishUpload(w, up)
+}
+
+func (a *App) finishUpload(w http.ResponseWriter, up *uploadRow) error {
 	if addr := os.Getenv("TOSSR_CLAMAV"); up.Public && addr != "" {
 		if err := a.scanPublic(addr, up); err != nil {
 			return err
