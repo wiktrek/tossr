@@ -293,6 +293,7 @@ func (a *App) cleanup() {
 			log.Printf("cleanup: %v", err)
 		}
 	}
+	exec("DELETE FROM devices WHERE expires<=?", now())
 	exec(`DELETE FROM sessions WHERE expires_at < ?`, now())
 	exec(`DELETE FROM login_codes WHERE expires_at < ?`, now())
 	exec(`DELETE FROM events WHERE at < ?`, a.settings().activityCutoff(time.Now()))

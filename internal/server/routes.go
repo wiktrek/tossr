@@ -223,6 +223,10 @@ func (a *App) routes() http.Handler {
 
 	// uploads (chunk endpoints are token-authenticated, shared by owners and drop visitors)
 	m.HandleFunc("POST /api/uploads", a.authed(a.handleInitUpload))
+	m.HandleFunc("POST /api/devices", a.authed(a.registerDevice))
+	m.HandleFunc("POST /api/devices/{id}", a.authed(a.sendDevice))
+	m.HandleFunc("GET /api/devices", a.authed(a.listDevices))
+	m.HandleFunc("POST /api/p/receive", a.h(a.receiveDevice))
 	m.HandleFunc("GET /api/p/send/{token}", a.h(a.downloadTransfer))
 	m.HandleFunc("PUT /api/uploads/{id}", a.h(a.handleChunk))
 	m.HandleFunc("DELETE /api/uploads/{id}", a.h(a.handleCancelUpload))

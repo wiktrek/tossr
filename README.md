@@ -149,3 +149,7 @@ Set `TOSSR_CLAMAV=clamd:3310` to scan Drops and writable share uploads before pu
 ### Quick Send
 
 Drop files on /send to copy a direct download link. One-time links are consumed by the first GET, including link scanners. Files remain in Files until hourly cleanup, even if renamed or moved. Links expire after one or 24 hours from upload start.
+
+### Devices
+
+Open Devices on both browsers. Deliveries use one-hour, single-download transfers through the server. Clipboard text arrives as clipboard.txt. The QR link grants receive-only access for ten minutes to anyone who scans it. Keep the receiver page open.

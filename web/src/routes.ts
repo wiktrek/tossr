@@ -8,6 +8,7 @@ export const loaders = {
   files: () => import('./pages/files'),
   smart: () => import('./pages/files'),
   drops: () => import('./pages/drops'),
+  devices: () => import('./pages/devices'),
   send: () => import('./pages/send'),
   shares: () => import('./pages/shares'),
   activity: () => import('./pages/activity'),
@@ -29,6 +30,8 @@ interface RouteDef {
 }
 
 const routes: RouteDef[] = [
+  { re: /^\/devices$/, kind: "app", page: "devices" },
+  { re: /^\/receive$/, kind: "public", page: "devices" },
   { re: /^\/send$/, kind: "app", page: "send" },
   { re: /^\/d\/([^/]+)\/?$/, kind: 'public', page: 'publicDrop' },
   { re: /^\/s\/([^/]+)\/?$/, kind: 'public', page: 'publicShare' },

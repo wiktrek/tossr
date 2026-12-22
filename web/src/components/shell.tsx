@@ -126,6 +126,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
           <NavItem href="/" icon={Folder} label="Files" active={on('/')} />
           <NavItem href="/drops" icon={Inbox} label="Drops" active={on('/drops')} />
           {can("upload") && can("share") && can("delete") && <NavItem href="/send" icon={ArrowUpCircle} label="Quick Send" active={on("/send")} />}
+          <NavItem href="/devices" icon={Monitor} label="Devices" active={on("/devices")} />
           <NavItem href="/shares" icon={LinkIcon} label="Shared links" active={on('/shares')} />
           <SmartFolders path={path} />
         </nav>
