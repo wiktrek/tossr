@@ -294,6 +294,13 @@ CREATE INDEX transfer_slots ON uploads(transfer);`,
 );
 ALTER TABLE transfers ADD COLUMN device TEXT;
 CREATE INDEX device_transfers ON transfers(device);`,
+	`ALTER TABLE drops ADD COLUMN brand TEXT NOT NULL DEFAULT '';
+ALTER TABLE submissions ADD COLUMN decision TEXT NOT NULL DEFAULT '';
+CREATE TABLE drop_tags (
+ drop_id TEXT NOT NULL REFERENCES drops(id) ON DELETE CASCADE,
+ tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+ PRIMARY KEY(drop_id, tag_id)
+);`,
 }
 
 func migrate(db *sql.DB) error {

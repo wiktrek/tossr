@@ -218,6 +218,13 @@ func (a *App) handleChunk(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || offset != up.Received {
 		return &apiError{Code: 409, Msg: "offset mismatch", Data: map[string]any{"received": up.Received}}
 	}
+	// Retrying a failed scan must preserve the final partial segment.
+	if offset > 0 && offset == up.Size {
+		if n, _ := r.Body.Read(make([]byte, 1)); n != 0 {
+			return errf(413, "chunk too large")
+		}
+		return a.finishUpload(w, up)
+	}
 	remaining := up.Size - up.Received
 	limit := min(remaining, a.settings().ChunkSize)
 
@@ -262,6 +269,10 @@ func (a *App) handleChunk(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	fh.Close()
+	return a.finishUpload(w, up)
+}
+
+func (a *App) finishUpload(w http.ResponseWriter, up *uploadRow) error {
 	if addr := os.Getenv("TOSSR_CLAMAV"); up.Public && addr != "" {
 		if err := a.scanPublic(addr, up); err != nil {
 			return err
@@ -350,6 +361,11 @@ func (a *App) finalizeUpload(up *uploadRow) (*File, error) {
 	if _, err := tx.Exec(`INSERT INTO files(id, user_id, folder_id, name, size, mime, drop_id, submission_id, created_at,transfer) VALUES(?,?,?,?,?,?,?,?,?,(SELECT transfer FROM uploads WHERE id=?))`,
 		f.ID, f.UserID, nullable(f.FolderID), f.Name, f.Size, f.Mime, nullable(f.DropID), nullable(f.SubmissionID), f.CreatedAt, up.ID); err != nil {
 		return nil, err
+	}
+	if up.DropID != "" && ownerActive(tx, up.UserID, "organize") {
+		if _, err := tx.Exec("INSERT INTO file_tags(file_id,tag_id) SELECT ?,tag_id FROM drop_tags WHERE drop_id=?", f.ID, up.DropID); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := tx.Exec(`DELETE FROM uploads WHERE id=?`, up.ID); err != nil {
 		return nil, err

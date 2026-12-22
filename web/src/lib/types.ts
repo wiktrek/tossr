@@ -160,6 +160,8 @@ export interface Share extends Privacy {
 }
 
 export interface Drop extends Privacy {
+  brand?: string;
+  tag_ids?: string[];
   id: string;
   slug: string;
   title: string;
@@ -185,6 +187,7 @@ export interface Drop extends Privacy {
 }
 
 export interface Submission {
+  decision?: string;
   id: string;
   name?: string;
   email?: string;

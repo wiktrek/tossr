@@ -153,3 +153,7 @@ Drop files on /send to copy a direct download link. One-time links are consumed 
 ### Devices
 
 Open Devices on both browsers. Deliveries use one-hour, single-download transfers through the server. Clipboard text arrives as clipboard.txt. The QR link grants receive-only access for ten minutes to anyone who scans it. Keep the receiver page open.
+
+### Drop review
+
+Set a display brand and choose tags for incoming files. Senders can save a private receipt link after upload. Approving or rejecting a completed submission updates its receipt and keeps the files. Use Delete with files to remove them.

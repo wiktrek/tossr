@@ -2,8 +2,10 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -42,6 +44,17 @@ func TestTransfer(t *testing.T) {
 	r.Header.Set("X-Upload-Token", slot.Token)
 	if err := a.handleChunk(httptest.NewRecorder(), r); err != nil {
 		t.Fatal(err)
+	}
+	dav := davFS{a: a, u: u, r: httptest.NewRequest("PUT", "/test.txt", nil), body: &bodyTracker{complete: true}, expected: 3}
+	writer, err := dav.create("/test.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("temporary file overwrite: %v", err)
 	}
 	routes := a.routes()
 	for _, code := range []int{http.StatusOK, http.StatusNotFound} {

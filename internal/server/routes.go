@@ -242,6 +242,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/drops/{id}", a.authed(a.handleGetDrop))
 	m.HandleFunc("PUT /api/drops/{id}", a.authed(a.handleUpdateDrop))
 	m.HandleFunc("DELETE /api/drops/{id}", a.authed(a.handleDeleteDrop))
+	m.HandleFunc("PATCH /api/submissions/{id}", a.authed(a.reviewSubmission))
+	m.HandleFunc("GET /api/p/submissions/{id}/receipt", a.h(a.receipt))
 	m.HandleFunc("DELETE /api/submissions/{id}", a.authed(a.handleDeleteSubmission))
 	m.HandleFunc("POST /api/drops/{id}/webhook-test", a.authed(a.handleTestWebhook))
 

@@ -25,6 +25,7 @@ const SharesPage = page('shares', 'SharesPage');
 const ActivityPage = page('activity', 'ActivityPage');
 const SettingsPage = page('settings', 'SettingsPage');
 const AdminPage = page('admin', 'AdminPage');
+const ReceiptPage = page('publicDrop', 'ReceiptPage');
 const PublicDropPage = page('publicDrop', 'PublicDropPage');
 const PublicSharePage = page('publicShare', 'PublicSharePage');
 
@@ -46,6 +47,7 @@ function Routed() {
   if (r.kind === 'public') {
     if (r.page === 'devices') return <Suspense fallback={null}><DevicesPage guest /></Suspense>;
     const id = decodeURIComponent(m[1]);
+    if (path.startsWith("/receipt/")) return <Suspense fallback={null}><ReceiptPage id={id} /></Suspense>;
     const content = r.page === 'publicDrop' ? <PublicDropPage key={id} slug={id} /> : <PublicSharePage key={id} token={id} />;
     return <Suspense fallback={null}>{content}</Suspense>;
   }

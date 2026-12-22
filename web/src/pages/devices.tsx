@@ -26,6 +26,7 @@ export function DevicesPage({ guest = false }: { guest?: boolean }) {
   });
   const inbox = useQuery({
     queryKey: ['inbox', key?.secret], enabled: !!key, retry: false,
+    refetchIntervalInBackground: true,
     refetchInterval: q => q.state.error ? false : 4000,
     queryFn: () => api<string[]>('POST', '/api/p/receive', undefined, { 'X-Device-Key': key!.secret }),
   });
