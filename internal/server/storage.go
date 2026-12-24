@@ -66,7 +66,7 @@ func (a *App) openStorage(root string) (*storage, error) {
 		// First start with this database. Refuse if it already has files
 		// but the storage root has never seen them (wrong path, or files not copied over).
 		var hasFiles bool
-		if err := a.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM files)`).Scan(&hasFiles); err != nil {
+		if err := a.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM files UNION ALL SELECT 1 FROM bin WHERE size IS NOT NULL)`).Scan(&hasFiles); err != nil {
 			return nil, err
 		}
 		if _, statErr := os.Stat(s.filesDir()); hasFiles && statErr != nil {

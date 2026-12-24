@@ -1,9 +1,11 @@
+import { tr } from '@/lib/language';
+import {library,star} from './library';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   CheckSquare, Download, Eye, Folder as FolderI, FolderInput, FolderOpen, FolderPlus, FolderSearch, FolderUp, LayoutGrid, Link as LinkIcon, List, MapPinOff,
   Pencil, RefreshCw, Tags, Trash2, Upload, X,
 } from 'lucide-react';
-import { useEffect, useState, type DragEvent as ReactDragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useState, type DragEvent as ReactDragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Empty, FileThumb, fail, FolderIcon, SearchInput, Segmented, Tag, toast, useTitle } from '@/components/common';
 import { Button, buttonVariants, REVEAL } from '@/components/ui/button';
 import { ContextMenuHost, MenuButton, openContextMenu, type MenuItem } from '@/components/menu';
@@ -36,12 +38,26 @@ async function newFolder(parentId: string, initial = ''): Promise<Folder | null>
   try { const f = await api<Folder>('POST', '/api/folders', { parent_id: parentId || '', name }); changed(); return f; } catch (e) { fail(e); return null; }
 }
 
-// move items one by one; returns how many moved
+// Keep folder-first order for nested moves and duplicate names.
 async function moveItems(folders: Folder[], files: FileItem[], dest: string) {
+  const folderIds = folders.filter((f) => f.id !== dest).map((f) => f.id);
+  const fileIds = files.map((f) => f.id);
   let moved = 0;
-  for (const [kind, it] of [...folders.map((f) => ['folders', f] as const), ...files.map((f) => ['files', f] as const)]) {
-    if (kind === 'folders' && it.id === dest) continue;
-    try { await api('PATCH', `/api/${kind}/${it.id}`, { folder_id: dest }); moved++; } catch (e) { fail(e); }
+  for (let i = 0; i < folderIds.length + fileIds.length; i += 100) {
+    const batch = folderIds.slice(i, i + 100);
+    const start = Math.max(0, i - folderIds.length);
+    try {
+      const result = await api<{ moved: number; errors: string[] }>('POST', '/api/move', {
+        folder_id: dest, folders: batch, files: fileIds.slice(start, start + 100 - batch.length),
+      });
+      moved += result.moved;
+      result.errors.forEach(fail);
+    } catch (e) {
+      fail(e);
+      // A lost response can hide committed moves. Refresh without replaying them.
+      changed();
+      return moved;
+    }
   }
   if (moved) changed();
   return moved;
@@ -84,7 +100,7 @@ async function renameItem(kind: Kind, item: Folder | FileItem) {
 
 async function deleteItem(kind: Kind, item: Folder | FileItem) {
   const what = kind === 'folders' ? 'this folder and everything inside it' : 'this file';
-  if (!(await confirmDialog(`Delete “${item.name}”?`, `This permanently deletes ${what}. Share links to it will stop working.`))) return;
+  if (!(await confirmDialog(`Delete “${item.name}”?`, `This moves ${what} to the recycle bin. Share links to it will stop working.`))) return;
   try {
     await api('DELETE', `/api/${kind}/${item.id}`);
     toast('Deleted'); changed(); refresh(['shares']); void refreshUsage();
@@ -102,8 +118,20 @@ const download = (url: string) => { location.href = url; };
 const fileUrl = (f: FileItem) => `/api/files/${f.id}/download`;
 const open = (f: FileItem) => previewDialog(f, fileUrl(f));
 
+async function inheritance(kind: string,id: string) {
+  try {
+    const path='/api/me/privacy';
+    const hidden=await api<boolean>('POST',path,{kind,id});
+    if(!await confirmDialog(hidden?'Restore inherited sharing?':'Exclude from parent shares?', 'Direct links to this item stay unchanged.',{danger:false,label:hidden?'Restore':'Exclude'}))return;
+    await api('POST',path,{kind,id,private:!hidden});
+    refresh(['shares']);toast(hidden?'Inheritance restored':'Excluded from parent shares');
+  }catch(e){fail(e);}
+}
+
 function folderMenu(f: Folder): MenuItem[] {
   return [
+    can('organize') && { icon: FolderI, label: 'Pin or unpin folder', action: () => star(f.id,true) },
+    can('share') && { icon: LinkIcon, label:'Inherited access…', action:()=>inheritance('folders',f.id) },
     { icon: FolderOpen, label: 'Open', action: () => goFolder(f) },
     can('organize') && { icon: FolderPlus, label: 'New folder inside…', action: () => newFolder(f.id) },
     '-',
@@ -120,7 +148,11 @@ function folderMenu(f: Folder): MenuItem[] {
 
 function fileMenu(f: FileItem, isSearch: boolean): MenuItem[] {
   return [
+    can('share') && { icon: LinkIcon, label:'Inherited access…', action:()=>inheritance('files',f.id) },
     { icon: Eye, label: 'Open', action: () => open(f) },
+    can('organize') && { icon: Tags, label: 'Add or remove favorite', action: () => star(f.id) },
+    { icon: Pencil, label: 'Description & comments', action: () => library(f) },
+    f.name.toLowerCase().endsWith('.zip') && { icon: FolderOpen, label: 'Browse ZIP', action: () => library(f,true) },
     { icon: Download, label: 'Download', action: () => download(fileUrl(f)) },
     can('share') && { icon: LinkIcon, label: 'Share link', action: () => shareDialog({ file: f }) },
     '-',
@@ -172,15 +204,15 @@ interface Selection {
 function useSelection(order: string[]): Selection & { clear: () => void } {
   const [sel, setSel] = useState<Sel>(() => new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
-  const orderKey = order.join('|');
   // drop items that are no longer listed (deleted, moved, new search)
   useEffect(() => {
     setSel((cur) => {
+      if (!cur.size) return cur;
       const keep = new Set(order);
       const next = new Set([...cur].filter((k) => keep.has(k)));
       return next.size === cur.size ? cur : next;
     });
-  }, [orderKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [order]);
   const clear = () => { setSel(new Set()); setAnchor(null); };
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[role=dialog]')) clear(); };
@@ -289,18 +321,14 @@ function useDragMove(s: Selection & { clear: () => void }, folders: Folder[], fi
   const accepts = (dest: string) => !!dragged && !dragged.folders.some((f) => f.id === dest);
 
   async function moveTo(d: Dragged, dest: string, name: string) {
-    const items = [
-      ...d.folders.filter((f) => f.id !== dest && f.parent_id !== dest).map((f) => ['folders', f] as const),
-      ...d.files.filter((f) => (f.folder_id || '') !== dest).map((f) => ['files', f] as const),
-    ];
-    if (!items.length) return;
-    let moved = 0;
-    for (const [kind, it] of items) {
-      try { await api('PATCH', `/api/${kind}/${it.id}`, { folder_id: dest }); moved++; } catch (e) { fail(e); }
-    }
+    const folders = d.folders.filter((f) => f.id !== dest && f.parent_id !== dest);
+    const files = d.files.filter((f) => (f.folder_id || '') !== dest);
+    if (!folders.length && !files.length) return;
+    const moved = await moveItems(folders, files, dest);
     if (moved) {
-      toast(`Moved ${moved === 1 ? `“${items[0][1].name}”` : `${moved} items`} to “${name}”`);
-      changed(); s.clear();
+      const label = folders.length + files.length === 1 ? `“${(folders[0] || files[0]).name}”` : plural(moved, 'item');
+      toast(`Moved ${label} to “${name}”`);
+      s.clear();
     }
   }
 
@@ -339,11 +367,17 @@ function useDragMove(s: Selection & { clear: () => void }, folders: Folder[], fi
   };
 }
 
+// Selection and drag state change often, but the per-item dropdown does not.
+const ItemMenu = memo(function ItemMenu(props: { folder: Folder } | { file: FileItem; isSearch: boolean }) {
+  const items = () => 'folder' in props ? folderMenu(props.folder) : fileMenu(props.file, props.isSearch);
+  return <MenuButton items={items} className={REVEAL} />;
+});
+
 type TileState = 'normal' | 'selected' | 'drop-target';
 
-function Tile({ state, onClick, onHover, onMenu, preview, name, meta, tags, items, select, drag }: {
+function Tile({ state, onClick, onHover, onMenu, preview, name, meta, tags, actions, select, drag }: {
   state: TileState; onClick: (e: MouseEvent) => void; onHover?: () => void; onMenu: (e: MouseEvent) => void; preview: ReactNode; name: string; meta: string;
-  tags?: ReactNode; items: () => MenuItem[]; select: ReactNode; drag?: DragProps;
+  tags?: ReactNode; actions: ReactNode; select: ReactNode; drag?: DragProps;
 }) {
   return (
     <div
@@ -358,7 +392,7 @@ function Tile({ state, onClick, onHover, onMenu, preview, name, meta, tags, item
       onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Enter') onClick(e as unknown as MouseEvent); }}
     >
       <div className={cn(
-        'grid aspect-4/3 place-items-center overflow-hidden text-fg-3 [&_img]:size-full [&_img]:rounded-none [&_svg]:size-8 [&_svg]:stroke-[1.4]',
+        'grid aspect-4/3 [content-visibility:auto] place-items-center overflow-hidden text-fg-3 [&_img]:size-full [&_img]:rounded-none [&_svg]:size-8 [&_svg]:stroke-[1.4]',
         state === 'normal' && 'bg-surface-2',
         state === 'selected' && 'bg-[color-mix(in_srgb,var(--accent)_12%,var(--surface-2))]',
         state === 'drop-target' && 'bg-[color-mix(in_srgb,var(--accent)_18%,var(--surface-2))]',
@@ -376,7 +410,7 @@ function Tile({ state, onClick, onHover, onMenu, preview, name, meta, tags, item
       </div>
       <div className="flex items-center gap-1 py-1.5 pr-1 pl-2.5 text-md">
         <div className="min-w-0 flex-1"><div className="truncate" title={name}>{name}</div><div className="flex items-center gap-1.5 text-sm text-fg-3">{meta}{tags}</div></div>
-        <div onClick={stop}><MenuButton items={items} className={REVEAL} /></div>
+        <div onClick={stop}>{actions}</div>
       </div>
     </div>
   );
@@ -386,6 +420,25 @@ const TILE_BOX = 'shadow-[0_1px_3px_rgba(0,0,0,.18)]';
 
 // a right-click on an item: the selection's menu when the item is ticked along with others, else its own
 type MenuFor = (key: string, items: () => MenuItem[]) => (e: MouseEvent) => void;
+
+const iconBtn = buttonVariants({ variant: 'ghost', size: 'icon-sm', className: REVEAL });
+
+// These cells are independent of selection and drag state.
+const FileDetails = memo(function FileDetails({ file: f, isSearch, canShare }: {
+  file: FileItem; isSearch: boolean; canShare: boolean;
+}) {
+  return <>
+    <td className={cn(numCell, hideSm)}>{fmtSize(f.size)}</td>
+    <td className={cn(numCell, hideSm)}>{fmtDate(f.created_at, false)}</td>
+    <td className={actionsCell}>
+      <div className="flex items-center justify-end gap-0.5">
+        <a className={iconBtn} title="Download" href={fileUrl(f)} onClick={stop}><Download /></a>
+        {canShare ? <button className={iconBtn} title="Share" onClick={(e) => { stop(e); shareDialog({ file: f }); }}><LinkIcon /></button> : null}
+        <ItemMenu file={f} isSearch={isSearch} />
+      </div>
+    </td>
+  </>;
+});
 
 function Listing({ folders, files, isSearch, tagged, view, s, dnd, tags, onTag, menu, empty }: {
   folders: Folder[]; files: FileItem[]; isSearch: boolean; tagged: boolean; view: View; s: Selection; dnd: DragMove;
@@ -413,7 +466,7 @@ function Listing({ folders, files, isSearch, tagged, view, s, dnd, tags, onTag, 
   const rowState = (key: string, folderId?: string) =>
     folderId !== undefined && dnd.over === folderId ? 'bg-brand/18 shadow-[inset_0_0_0_2px_var(--accent)]'
       : s.sel.has(key) ? 'bg-brand/12' : 'hover:bg-surface-2';
-  const iconBtn = buttonVariants({ variant: 'ghost', size: 'icon-sm', className: REVEAL });
+  const canShare = can('share');
 
   if (view === 'grid') {
     return (
@@ -421,12 +474,12 @@ function Listing({ folders, files, isSearch, tagged, view, s, dnd, tags, onTag, 
         {folders.map((f) => (
           <Tile key={f.id} state={tileState(dkey(f), f.id)} onClick={clickWith(s, dkey(f), () => goFolder(f))} drag={dropOn(f)} onMenu={menu(dkey(f), () => folderMenu(f))}
             onHover={() => hoverFolder(f)} preview={<FolderIcon />} name={f.name} meta={fmtDate(f.created_at, false)} tags={<TagDots ids={f.tags} byId={tags} />}
-            items={() => folderMenu(f)} select={<SelectBox s={s} k={dkey(f)} label={f.name} className={TILE_BOX} />} />
+            actions={<ItemMenu folder={f} />} select={<SelectBox s={s} k={dkey(f)} label={f.name} className={TILE_BOX} />} />
         ))}
         {files.map((f) => (
           <Tile key={f.id} state={tileState(fkey(f))} onClick={clickWith(s, fkey(f), () => open(f))} drag={dnd.source(fkey(f))} onMenu={menu(fkey(f), () => fileMenu(f, isSearch))}
             preview={<FileThumb file={f} />} name={f.name} meta={fmtSize(f.size)} tags={<TagDots ids={f.tags} byId={tags} />}
-            items={() => fileMenu(f, isSearch)} select={<SelectBox s={s} k={fkey(f)} label={f.name} className={TILE_BOX} />} />
+            actions={<ItemMenu file={f} isSearch={isSearch} />} select={<SelectBox s={s} k={fkey(f)} label={f.name} className={TILE_BOX} />} />
         ))}
       </div>
     );
@@ -442,7 +495,7 @@ function Listing({ folders, files, isSearch, tagged, view, s, dnd, tags, onTag, 
             <th className={selCell}>
               <SelectAll checked={s.sel.size === total} indeterminate={s.active && s.sel.size < total} onChange={s.all} />
             </th>
-            <th>Name</th><th className={cn(numCell, hideSm)}>Size</th><th className={cn(numCell, hideSm)}>Added</th><th />
+            <th>{tr('Name')}</th><th className={cn(numCell, hideSm)}>{tr('Size')}</th><th className={cn(numCell, hideSm)}>{tr('Added')}</th><th />
           </tr>
         </thead>
         <tbody>
@@ -456,7 +509,7 @@ function Listing({ folders, files, isSearch, tagged, view, s, dnd, tags, onTag, 
               <td className={actionsCell}>
                 <div className="flex items-center justify-end gap-0.5">
                   {can('share') ? <button className={iconBtn} title="Share" onClick={(e) => { stop(e); shareDialog({ folder: f }); }}><LinkIcon /></button> : null}
-                  <MenuButton items={() => folderMenu(f)} className={REVEAL} />
+                  <ItemMenu folder={f} />
                 </div>
               </td>
             </tr>
@@ -473,15 +526,7 @@ function Listing({ folders, files, isSearch, tagged, view, s, dnd, tags, onTag, 
                   <TagList ids={f.tags} byId={tags} onPick={onTag} onMenu={onTagMenu} />
                 </div>
               </td>
-              <td className={cn(numCell, hideSm)}>{fmtSize(f.size)}</td>
-              <td className={cn(numCell, hideSm)}>{fmtDate(f.created_at, false)}</td>
-              <td className={actionsCell}>
-                <div className="flex items-center justify-end gap-0.5">
-                  <a className={iconBtn} title="Download" href={fileUrl(f)} onClick={stop}><Download /></a>
-                  {can('share') ? <button className={iconBtn} title="Share" onClick={(e) => { stop(e); shareDialog({ file: f }); }}><LinkIcon /></button> : null}
-                  <MenuButton items={() => fileMenu(f, isSearch)} className={REVEAL} />
-                </div>
-              </td>
+              <FileDetails file={f} isSearch={isSearch} canShare={canShare} />
             </tr>
           ))}
         </tbody>
@@ -523,7 +568,7 @@ async function moveAll(x: Picked) {
 async function deleteAll(x: Picked) {
   const { folders, files } = x;
   const parts = [files.length && plural(files.length, 'file'), folders.length && `${plural(folders.length, 'folder')} with everything inside`].filter(Boolean);
-  if (!(await confirmDialog(`Delete ${what(x)}?`, `This permanently deletes ${parts.join(' and ')}. Share links to them will stop working.`))) return;
+  if (!(await confirmDialog(`Delete ${what(x)}?`, `This moves ${parts.join(' and ')} to the recycle bin. Share links to them will stop working.`))) return;
   let gone = 0;
   for (const f of folders) { try { await api('DELETE', `/api/folders/${f.id}`); gone++; } catch (e) { fail(e); } }
   for (const f of files) { try { await api('DELETE', `/api/files/${f.id}`); gone++; } catch (e) { fail(e); } }
@@ -540,9 +585,27 @@ async function cleanAll(x: Picked) {
   if (ok) { await cleanFiles(photos); x.onDone(); }
 }
 
+async function bulkRename(x: Picked) {
+  const pattern = await inputDialog('Bulk rename', 'Use {name}, {n} and {ext} (includes dot)', '{name}-{n}{ext}');
+  if (!pattern) return;
+  const items = [...x.folders.map(f=>({f,kind:'folders'})), ...x.files.map(f=>({f,kind:'files'}))];
+  const plan = items.map(({f,kind},i)=>{
+    const dot = kind==='files'?f.name.lastIndexOf('.'):-1;
+    const ext = dot>0?f.name.slice(dot):'';
+    const name = pattern.replace(/\{(name|n|ext)\}/g,(_,key)=>key==='n'?String(i+1):key==='ext'?ext:f.name.slice(0,f.name.length-ext.length));
+    return {f,kind,name};
+  });
+  if (!await confirmDialog('Rename '+items.length+' items?',plan.slice(0,4).map(p=>p.name).join(', '),{danger:false,label:'Rename'})) return;
+  let done=0;
+  try {
+    for(const {f,kind,name} of plan){await api('PATCH', '/api/'+kind+'/'+f.id,{name});done++}
+  } catch(e){fail(e)} finally {toast('Renamed '+done+' of '+items.length);changed();x.onDone()}
+}
+
 function selectionMenu(x: Picked): MenuItem[] {
   const items = { folders: x.folders, files: x.files };
   return [
+    can('organize') && {icon:Pencil,label:'Bulk rename',action:()=>bulkRename(x)},
     { icon: Download, label: 'Download as zip', action: () => downloadAll(x) },
     '-',
     can('organize') && { icon: FolderInput, label: 'Move…', action: () => moveAll(x) },
@@ -565,6 +628,7 @@ function SelectionBar(x: Picked) {
     >
       <Button variant="ghost" size="icon-sm" title="Clear selection (Esc)" onClick={onDone}><X /></Button>
       <span className="min-w-0 flex-1">{`${n} selected`}</span>
+      {can('organize') && <Button size="sm" title="Bulk rename" onClick={()=>bulkRename(x)}><Pencil /></Button>}
       <Button size="sm" onClick={() => downloadAll(x)}><Download /><span className={hideSm}>Download</span></Button>
       {can('organize') ? <Button size="sm" onClick={() => moveAll(x)}><FolderInput /><span className={hideSm}>Move</span></Button> : null}
       {can('organize') ? <Button size="sm" onClick={() => tagItemsDialog({ folders, files })}><Tags /><span className={hideSm}>Tag</span></Button> : null}
@@ -605,15 +669,21 @@ function useDropUpload(folderId: string) {
   return over;
 }
 
-function useDebounced<T>(value: T, ms: number) {
-  const [v, setV] = useState(value);
-  useEffect(() => { const t = setTimeout(() => setV(value), ms); return () => clearTimeout(t); }, [value, ms]);
-  return v;
+// Keep keystrokes local so the whole listing only updates when the query changes.
+function FileSearch({ onQuery }: { onQuery: (query: string) => void }) {
+  const [search, setSearch] = useState('');
+  const query = search.trim();
+  useEffect(() => {
+    const timer = setTimeout(() => onQuery(query), 220);
+    return () => clearTimeout(timer);
+  }, [query, onQuery]);
+  return <SearchInput className="w-[220px] max-lg:order-5 max-lg:w-full" placeholder={tr('Search files')} value={search} onChange={setSearch} />;
 }
 
 // the selection, dragging, right-click menus and selection bar shared by folders and smart folders
 function useItems(folders: Folder[], files: FileItem[], here: string) {
-  const selection = useSelection([...folders.map(dkey), ...files.map(fkey)]);
+  const order = useMemo(() => [...folders.map(dkey), ...files.map(fkey)], [folders, files]);
+  const selection = useSelection(order);
   const dnd = useDragMove(selection, folders, files);
   const picked: Picked = {
     folders: folders.filter((f) => selection.sel.has(dkey(f))),
@@ -648,14 +718,13 @@ const dropOverlay = (over: boolean) => (
     'pointer-events-none fixed inset-2 z-50 grid place-items-center rounded-md border-2 border-dashed border-brand bg-[color-mix(in_srgb,var(--bg)_70%,transparent)]',
     over ? 'opacity-100' : 'opacity-0',
   )}>
-    <div className="flex items-center gap-2 rounded-md border bg-surface px-4 py-2.5"><Upload />Drop to upload</div>
+    <div className="flex items-center gap-2 rounded-md border bg-surface px-4 py-2.5"><Upload />{tr('Drop to upload')}</div>
   </div>
 );
 
 export function FilesPage({ folderId }: { folderId: string }) {
   const { data, error } = useQuery(queries.folder(folderId));
-  const [search, setSearch] = useState('');
-  const q = useDebounced(search.trim(), 220);
+  const [q, setQuery] = useState('');
   const [rule, setRule] = useState<TagRule>(emptyRule);
   const { tags, byId: tagsById } = useTagMap();
   // tags deleted elsewhere stop filtering
@@ -715,8 +784,8 @@ export function FilesPage({ folderId }: { folderId: string }) {
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center text-2xl font-semibold">
             {data.path.length
-              ? <Link href="/" {...dnd.target('', 'Files')} className={crumb(dnd.over === '')}>Files</Link>
-              : <span className="px-1 py-px text-fg">Files</span>}
+              ? <Link href="/" {...dnd.target('', 'Files')} className={crumb(dnd.over === '')}>{tr('Files')}</Link>
+              : <span className="px-1 py-px text-fg">{tr('Files')}</span>}
             {data.path.map((f, i) => (
               <span key={f.id} className="contents">
                 <span className="px-0.5 font-normal text-fg-3">/</span>
@@ -727,13 +796,17 @@ export function FilesPage({ folderId }: { folderId: string }) {
             ))}
           </div>
         </div>
-        <SearchInput className="w-[220px] max-lg:order-5 max-lg:w-full" placeholder="Search files" value={search} onChange={setSearch} />
+        <Button onClick={()=>library()}>File tools</Button>
+        <FileSearch onQuery={setQuery} />
         <TagFilter tags={tags} rule={rule} onChange={setRule} onSave={saveSmart} />
         <Segmented name="view" value={view} options={VIEWS} iconOnly onChange={setView} />
-        {can('organize') ? <Button onClick={() => newFolder(folderId)}><FolderPlus /><span className={hideSm}>New folder</span></Button> : null}
-        {can('upload') ? <Button size="icon" title="Upload a folder" onClick={() => pick(true)}><FolderUp /></Button> : null}
-        {can('upload') ? <Button variant="primary" onClick={() => pick(false)}><Upload />Upload</Button> : null}
+        {can('organize') ? <Button title={tr('New folder')} onClick={() => newFolder(folderId)}><FolderPlus /><span className={hideSm}>{tr('New folder')}</span></Button> : null}
+        {can('upload') ? <Button size="icon" title={tr('Upload a folder')} onClick={() => pick(true)}><FolderUp /></Button> : null}
+        {can('upload') ? <Button variant="primary" onClick={() => pick(false)}><Upload />{tr('Upload')}</Button> : null}
       </div>
+      {can('upload') && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) ? (
+        <p className="mb-3 text-sm text-fg-3">For large selections, drag photos from Photos onto this page or upload in smaller batches.</p>
+      ) : null}
       {tagged ? (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-md text-fg-2">
           <span>Everything tagged</span>

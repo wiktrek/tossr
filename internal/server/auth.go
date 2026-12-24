@@ -17,14 +17,28 @@ func (a *App) sessionUser(r *http.Request) (*User, error) {
 		return nil, nil
 	}
 	var lastSeen int64
+	var pending bool
 	th := hashToken(c.Value)
-	u, err := scanUser(a.db.QueryRow(`SELECT `+userCols+`, s.last_seen_at
+	u, err := scanUser(a.db.QueryRow(`SELECT `+userCols+`, s.last_seen_at,s.pending
 		FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN roles r ON r.id = u.role_id
-		WHERE s.token_hash=? AND s.expires_at > ? AND u.disabled = 0`, th, now()), &lastSeen)
+		WHERE s.token_hash=? AND s.expires_at > ? AND u.disabled = 0`, th, now()), &lastSeen, &pending)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	if err == nil && now()-lastSeen > 300 {
+	if err != nil {
+		return nil, err
+	}
+	st := a.settings()
+	if st.IdleMinutes > 0 && now()-lastSeen >= int64(st.IdleMinutes)*60 {
+		_, _ = a.db.Exec("DELETE FROM sessions WHERE token_hash=? AND last_seen_at=?", th, lastSeen)
+		return nil, nil
+	}
+	if st.RequireMFA && !u.TOTPEnabled {
+		u.MFA = "setup"
+	} else if u.TOTPEnabled && pending {
+		u.MFA = "verify"
+	}
+	if r.URL.Path != "/api/alerts" && r.URL.Path != "/api/activity" && r.URL.Path != "/api/me/sessions" && r.URL.Path != "/api/status" && now()-lastSeen >= 5 {
 		_, _ = a.db.Exec(`UPDATE sessions SET last_seen_at=?, ip=? WHERE token_hash=?`, now(), a.clientIP(r), th)
 	}
 	return u, err
@@ -43,9 +57,18 @@ func (a *App) startSession(w http.ResponseWriter, r *http.Request, userID string
 	if len(ua) > 300 {
 		ua = ua[:300]
 	}
-	if _, err := a.db.Exec(`INSERT INTO sessions(token_hash, user_id, expires_at, created_at, last_seen_at, ip, user_agent) VALUES(?,?,?,?,?,?,?)`,
-		hashToken(tok), userID, exp.Unix(), now(), now(), a.clientIP(r), ua); err != nil {
+	pending := false
+	if r.Pattern == "POST /api/passkeys/login/{step}" || (a.settings().RequireMFA && r.Pattern != "POST /api/login") {
+		if err := a.db.QueryRow("SELECT totp_secret<>'' FROM users WHERE id=?", userID).Scan(&pending); err != nil {
+			return err
+		}
+	}
+	if _, err := a.db.Exec(`INSERT INTO sessions(token_hash,user_id,expires_at,created_at,last_seen_at,ip,user_agent,pending) VALUES(?,?,?,?,?,?,?,?)`,
+		hashToken(tok), userID, exp.Unix(), now(), now(), a.clientIP(r), ua, pending); err != nil {
 		return err
+	}
+	if !pending {
+		a.deviceLogin(r, userID)
 	}
 	_, _ = a.db.Exec(`UPDATE users SET last_login_at=? WHERE id=?`, now(), userID)
 	http.SetCookie(w, &http.Cookie{
@@ -68,6 +91,9 @@ func (a *App) authedOpts(fn userHandler, allowPendingPassword bool) http.Handler
 		}
 		if u.MustChangePassword && !allowPendingPassword {
 			return &apiError{Code: 403, Msg: "you need to change your password first", Data: map[string]any{"must_change_password": true}}
+		}
+		if u.MFA != "" && !(u.MFA == "setup" && (r.Pattern == "POST /api/me/totp/setup" || r.Pattern == "POST /api/me/totp/enable")) && r.Pattern != "POST /api/me/verify" && !(allowPendingPassword && u.MustChangePassword && u.MFA == "setup") {
+			return errf(403, "two-factor sign-in required")
 		}
 		return fn(w, r, u)
 	})
@@ -197,6 +223,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		return errf(429, "too many failed sign-ins for this account, try again later")
 	}
 	countFailure := func() {
+		a.failedIP(r)
 		a.loginRL.allow(rlKey)
 		a.accountRL.allow(acctKey)
 	}

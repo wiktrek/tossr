@@ -6,6 +6,7 @@ export type Perm = 'upload' | 'organize' | 'delete' | 'share' | 'share_upload' |
 export type Perms = Partial<Record<Perm, boolean>>;
 
 export interface User {
+  mfa?: 'setup' | 'verify';
   id: string;
   username: string;
   display_name: string;
@@ -145,16 +146,25 @@ export interface Privacy {
   hide_ip?: boolean;
 }
 
+export type Grant = Record<'view'|'download'|'upload'|'edit'|'delete'|'reshare',boolean>;
 export interface Share extends Privacy {
   id: string;
   token: string;
   file_id?: string;
   folder_id?: string;
   target_name: string;
+  title: string;
+  message: string;
   allow_upload?: boolean;
+  recipients?: string[];
+  rights?: Record<string, Grant>;
   log_downloads?: boolean;
   has_password?: boolean;
   expires_at?: number;
+  viewers?: string[];
+  bandwidth: number;
+  watermark: string;
+  daily?: Record<string, number>;
   downloads: number;
   max_downloads?: number;
 }
@@ -248,6 +258,14 @@ export interface ServerSettings {
   chunk_size: number;
   parallel_uploads: number;
   session_days: number;
+  require_mfa: boolean;
+  idle_minutes: number;
+  upload_hours: number;
+  parallel_downloads: number;
+  ip_allow: string;
+  ip_block: string;
+  country_allow: string;
+  country_block: string;
   activity_keep: number;
   activity_unit: ActivityUnit;
 }

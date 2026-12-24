@@ -1,3 +1,4 @@
+import { tr } from '@/lib/language';
 import { Check, EllipsisVertical, Minus, type LucideIcon } from 'lucide-react';
 import { useEffect, useState, type CSSProperties, type MouseEvent, type ReactElement } from 'react';
 import { buttonVariants } from '@/components/ui/button';
@@ -40,7 +41,7 @@ function Entries({ items }: { items: Shown[] }) {
     if ('sub' in it) {
       return (
         <DropdownMenuSub key={i}>
-          <DropdownMenuSubTrigger><Lead it={it} />{it.label}</DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger><Lead it={it} />{tr(it.label)}</DropdownMenuSubTrigger>
           <DropdownMenuSubContent onClick={(e) => e.stopPropagation()}><Entries items={tidy(it.sub)} /></DropdownMenuSubContent>
         </DropdownMenuSub>
       );
@@ -52,7 +53,7 @@ function Entries({ items }: { items: Shown[] }) {
         // releasing the right button that opened a context menu must not pick the item under it
         onPointerUp={(e) => { if (e.button === 2) e.preventDefault(); }}
       >
-        <Lead it={it} /><span className="min-w-0 flex-1 truncate">{it.label}</span>
+        <Lead it={it} /><span className="min-w-0 flex-1 truncate">{tr(it.label)}</span>
         {it.hint ? <span className="pl-3 text-xs text-fg-3">{it.hint}</span> : null}
       </DropdownMenuItem>
     );

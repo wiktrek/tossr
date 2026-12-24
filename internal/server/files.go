@@ -136,10 +136,13 @@ func ensureFolder(q querier, userID, parentID, name string) (string, error) {
 
 // subtreeFiles returns all files below a folder (recursively), with relative paths.
 func subtreeFiles(q querier, userID, folderID string) ([]*File, error) {
+	return scopedFiles(q, userID, folderID, false)
+}
+func scopedFiles(q querier, userID, folderID string, shared bool) ([]*File, error) {
 	folders, err := queryFolders(q, `WITH RECURSIVE sub(id) AS (
 			SELECT id FROM folders WHERE id=? AND user_id=?
-			UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id)
-		SELECT `+folderCols+` FROM folders WHERE id IN sub`, folderID, userID)
+			UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id WHERE NOT ? OR f.private=0)
+		SELECT `+folderCols+` FROM folders WHERE id IN sub`, folderID, userID, shared)
 	if err != nil {
 		return nil, err
 	}
@@ -156,8 +159,8 @@ func subtreeFiles(q querier, userID, folderID string) ([]*File, error) {
 	}
 	files, err := queryFiles(q, `WITH RECURSIVE sub(id) AS (
 			SELECT id FROM folders WHERE id=? AND user_id=?
-			UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id)
-		SELECT `+fileCols+` FROM files WHERE folder_id IN sub ORDER BY name COLLATE NOCASE`, folderID, userID)
+			UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id WHERE NOT ? OR f.private=0)
+		SELECT `+fileCols+` FROM files WHERE folder_id IN sub AND (NOT ? OR private=0) ORDER BY name COLLATE NOCASE`, folderID, userID, shared, shared)
 	if err != nil {
 		return nil, err
 	}
@@ -304,14 +307,22 @@ func (a *App) handleUpdateFolder(w http.ResponseWriter, r *http.Request, u *User
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	tx, err := a.db.Begin()
+	f, err := a.updateFolder(r, u, r.PathValue("id"), body)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	f, err := getFolder(tx, u.ID, r.PathValue("id"))
+	return writeJSON(w, 200, f)
+}
+
+func (a *App) updateFolder(r *http.Request, u *User, id string, body movePatch) (*Folder, error) {
+	tx, err := a.db.Begin()
 	if err != nil {
-		return err
+		return nil, err
+	}
+	defer tx.Rollback()
+	f, err := getFolder(tx, u.ID, id)
+	if err != nil {
+		return nil, err
 	}
 	parent, name := f.ParentID, f.Name
 	if body.FolderID != nil && *body.FolderID != f.ParentID {
@@ -319,11 +330,11 @@ func (a *App) handleUpdateFolder(w http.ResponseWriter, r *http.Request, u *User
 		if parent != "" {
 			chain, err := folderPath(tx, u.ID, parent)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			for _, c := range chain {
 				if c.ID == f.ID {
-					return errf(400, "can't move a folder into itself")
+					return nil, errf(400, "can't move a folder into itself")
 				}
 			}
 		}
@@ -333,18 +344,18 @@ func (a *App) handleUpdateFolder(w http.ResponseWriter, r *http.Request, u *User
 	}
 	if parent != f.ParentID || name != f.Name {
 		if name, err = uniqueName(tx, u.ID, parent, name); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if _, err := tx.Exec(`UPDATE folders SET name=?, parent_id=? WHERE id=?`, name, nullable(parent), f.ID); err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return nil, err
 	}
 	a.logMove(r, u, "folder", f.Name, name, f.ParentID, parent)
 	f.Name, f.ParentID = name, parent
-	return writeJSON(w, 200, f)
+	return f, nil
 }
 
 func (a *App) handleDeleteFolder(w http.ResponseWriter, r *http.Request, u *User) error {
@@ -360,23 +371,15 @@ func (a *App) handleDeleteFolder(w http.ResponseWriter, r *http.Request, u *User
 	if err != nil {
 		return err
 	}
-	files, err := subtreeFiles(tx, u.ID, f.ID)
+	count, err := recycle(tx, u.ID, f.ID, true)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM folders WHERE id=?`, f.ID); err != nil {
+	if err = tx.Commit(); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	ids := make([]string, len(files))
-	for i, f := range files {
-		ids[i] = f.ID
-	}
-	a.removeBlobs(ids)
-	a.logEvent(r, Event{Actor: u.ID, Kind: "folder_deleted", Target: f.Name, Detail: map[string]any{"files": len(ids)}})
-	return writeJSON(w, 200, map[string]any{"ok": true, "deleted_files": len(ids)})
+	a.logEvent(r, Event{Actor: u.ID, Kind: "folder_deleted", Target: f.Name, Detail: map[string]any{"files": count}})
+	return writeJSON(w, 200, map[string]any{"ok": true, "deleted_files": count})
 }
 
 func (a *App) handleUpdateFile(w http.ResponseWriter, r *http.Request, u *User) error {
@@ -387,23 +390,31 @@ func (a *App) handleUpdateFile(w http.ResponseWriter, r *http.Request, u *User) 
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	tx, err := a.db.Begin()
+	f, err := a.updateFile(r, u, r.PathValue("id"), body)
 	if err != nil {
 		return err
 	}
+	return writeJSON(w, 200, f)
+}
+
+func (a *App) updateFile(r *http.Request, u *User, id string, body movePatch) (*File, error) {
+	tx, err := a.db.Begin()
+	if err != nil {
+		return nil, err
+	}
 	defer tx.Rollback()
-	f, err := scanFile(tx.QueryRow(`SELECT `+fileCols+` FROM files WHERE id=? AND user_id=?`, r.PathValue("id"), u.ID))
+	f, err := scanFile(tx.QueryRow(`SELECT `+fileCols+` FROM files WHERE id=? AND user_id=?`, id, u.ID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return errNotFound
+		return nil, errNotFound
 	} else if err != nil {
-		return err
+		return nil, err
 	}
 	folder, name := f.FolderID, f.Name
 	if body.FolderID != nil {
 		folder = *body.FolderID
 		if folder != "" {
 			if _, err := getFolder(tx, u.ID, folder); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
@@ -412,18 +423,18 @@ func (a *App) handleUpdateFile(w http.ResponseWriter, r *http.Request, u *User) 
 	}
 	if folder != f.FolderID || name != f.Name {
 		if name, err = uniqueName(tx, u.ID, folder, name); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if _, err := tx.Exec(`UPDATE files SET name=?, folder_id=? WHERE id=?`, name, nullable(folder), f.ID); err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return nil, err
 	}
 	a.logMove(r, u, "file", f.Name, name, f.FolderID, folder)
 	f.Name, f.FolderID = name, folder
-	return writeJSON(w, 200, f)
+	return f, nil
 }
 
 func (a *App) handleDeleteFile(w http.ResponseWriter, r *http.Request, u *User) error {
@@ -434,10 +445,17 @@ func (a *App) handleDeleteFile(w http.ResponseWriter, r *http.Request, u *User) 
 	if err != nil {
 		return err
 	}
-	if _, err := a.db.Exec(`DELETE FROM files WHERE id=?`, f.ID); err != nil {
+	tx, err := a.db.Begin()
+	if err != nil {
 		return err
 	}
-	a.removeBlobs([]string{f.ID})
+	defer tx.Rollback()
+	if _, err = recycle(tx, u.ID, f.ID, false); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
 	a.logEvent(r, Event{Actor: u.ID, Kind: "file_deleted", Target: f.Name})
 	return writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -448,10 +466,15 @@ func (a *App) handleDownload(w http.ResponseWriter, r *http.Request, u *User) er
 		return err
 	}
 	inline := r.URL.Query().Get("inline") == "1"
-	if !inline && freshDownload(r) {
-		a.logEvent(r, Event{Actor: u.ID, Kind: "file_downloaded", Target: f.Name, Detail: map[string]any{"size": f.Size}})
-	}
-	return a.serveFile(w, r, f, inline)
+	return a.serveCheckedFile(w, r, f, inline, func() error {
+		if r.Method == "GET" {
+			a.recordAccess(u.ID, f.ID)
+		}
+		if !inline && freshDownload(r) {
+			a.logEvent(r, Event{Actor: u.ID, Kind: "file_downloaded", Target: f.Name, Detail: map[string]any{"size": f.Size}})
+		}
+		return nil
+	})
 }
 
 func (a *App) handleZip(w http.ResponseWriter, r *http.Request, u *User) error {
@@ -465,4 +488,47 @@ func (a *App) handleZip(w http.ResponseWriter, r *http.Request, u *User) error {
 	}
 	a.logEvent(r, Event{Actor: u.ID, Kind: "folder_downloaded", Target: f.Name, Detail: map[string]any{"files": len(files)}})
 	return a.serveZip(w, f.Name, files)
+}
+
+// Keep per-item transactions and ordering so collisions and partial failures
+// behave like successive single moves, without one network round trip per item.
+func (a *App) handleMoveItems(w http.ResponseWriter, r *http.Request, u *User) error {
+	if err := requirePerm(u, "organize"); err != nil {
+		return err
+	}
+	var body struct {
+		FolderID *string  `json:"folder_id"`
+		Folders  []string `json:"folders"`
+		Files    []string `json:"files"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	n := len(body.Folders) + len(body.Files)
+	if body.FolderID == nil || n < 1 || n > 100 {
+		return errf(400, "expected a destination and 1 to 100 items")
+	}
+	patch := movePatch{FolderID: body.FolderID}
+	failures := []string{}
+	for i := 0; i < n; i++ {
+		if err := r.Context().Err(); err != nil {
+			return err
+		}
+		var err error
+		if i < len(body.Folders) {
+			_, err = a.updateFolder(r, u, body.Folders[i], patch)
+		} else {
+			_, err = a.updateFile(r, u, body.Files[i-len(body.Folders)], patch)
+		}
+		if err != nil {
+			var e *apiError
+			if errors.As(err, &e) {
+				failures = append(failures, e.Msg)
+			} else {
+				log.Printf("move item: %v", err)
+				failures = append(failures, "Could not move item")
+			}
+		}
+	}
+	return writeJSON(w, 200, map[string]any{"moved": n - len(failures), "errors": failures})
 }

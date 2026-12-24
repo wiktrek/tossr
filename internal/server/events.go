@@ -55,7 +55,9 @@ func (a *App) logEvent(r *http.Request, e Event) {
 	if _, err := a.db.Exec(`INSERT INTO events(at, actor_id, owner_id, kind, target, detail, ip) VALUES(?,?,?,?,?,?,?)`,
 		now(), e.Actor, e.Owner, e.Kind, e.Target, detail, e.IP); err != nil {
 		log.Printf("activity log: %v", err)
+		return
 	}
+	a.notifySecurity(e)
 }
 
 const eventSelect = `SELECT e.id, e.at, e.actor_id, COALESCE(ua.username,''), e.owner_id, COALESCE(uo.username,''),
@@ -67,6 +69,28 @@ func (a *App) queryEvents(userID string, r *http.Request) ([]*Event, error) {
 	where, args := `1=1`, []any{}
 	if userID != "" {
 		where, args = `(e.owner_id=? OR e.actor_id=?)`, []any{userID, userID}
+	}
+	params := r.URL.Query()
+	for _, filter := range []struct{ key, expr string }{
+		{"target", "instr(lower(e.target),lower(?))>0"}, {"ip", "e.ip=?"}, {"account", "(ua.username=? COLLATE NOCASE OR uo.username=? COLLATE NOCASE)"},
+	} {
+		if value := strings.TrimSpace(params.Get(filter.key)); value != "" {
+			where += " AND " + filter.expr
+			args = append(args, value)
+			if filter.key == "account" {
+				args = append(args, value)
+			}
+		}
+	}
+	for key, op := range map[string]string{"from": ">=", "until": "<"} {
+		if v := params.Get(key); v != "" {
+			ts, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return nil, errf(400, "invalid time filter")
+			}
+			where += " AND e.at" + op + "?"
+			args = append(args, ts)
+		}
 	}
 	limit := 50
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 200 {

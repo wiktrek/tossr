@@ -1,7 +1,7 @@
 import {
   Archive, Code, Copy, File, FileText, Folder, Image, Music, QrCode, Search, Shield, Video, type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { memo, useEffect, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { toast } from 'sonner';
 import { errorMessage } from '@/lib/api';
 import { capitalize, fileKind, type FileKind } from '@/lib/format';
@@ -47,17 +47,38 @@ export const FolderIcon = ({ icon: Ic = Folder }: { icon?: LucideIcon }) => <spa
 // an icon in front of a row, in the faint colour unless told otherwise
 export const RowIcon = ({ icon: Ic, className = 'text-fg-3' }: { icon: LucideIcon; className?: string }) => <span className={cn(ICON_BOX, className)}><Ic /></span>;
 
+// Keep distant thumbnails out of the request queue. Observe once per image,
+// keeping it loaded when the user scrolls back. Older browsers use native lazy loading.
+let thumbnails: IntersectionObserver | undefined;
+function observeThumb(img: HTMLImageElement) {
+  if (typeof IntersectionObserver === 'undefined') {
+    img.src = img.dataset.src!;
+    return;
+  }
+  thumbnails ??= new IntersectionObserver((entries, observer) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const image = entry.target as HTMLImageElement;
+      observer.unobserve(image);
+      if (image.isConnected && !image.hasAttribute('src')) image.src = image.dataset.src!;
+    }
+  }, { rootMargin: '600px' });
+  thumbnails.observe(img);
+  return () => thumbnails?.unobserve(img);
+}
+
 // small square preview: the thumbnail when there is one, else the type icon
-export function FileThumb({ file, url }: { file: Pick<FileItem, 'id' | 'name' | 'mime' | 'thumb'>; url?: string }) {
+export const FileThumb = memo(function FileThumb({ file, url }: { file: Pick<FileItem, 'id' | 'name' | 'mime' | 'thumb'>; url?: string }) {
   const [broken, setBroken] = useState(false);
+  const src = url || `/api/files/${file.id}/thumb`;
   if (!file.thumb || broken) return <FileIcon name={file.name} mime={file.mime} />;
   return (
     <img
-      className="size-7 flex-none rounded-xs bg-surface-2 object-cover" src={url || `/api/files/${file.id}/thumb`}
+      className="size-7 flex-none rounded-xs bg-surface-2 object-cover" key={src} ref={observeThumb} data-src={src}
       alt="" loading="lazy" decoding="async" onError={() => setBroken(true)}
     />
   );
-}
+});
 
 export function Field({ label, hint, children, className }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (

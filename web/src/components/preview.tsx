@@ -21,7 +21,7 @@ function TextPreview({ url, size }: { url: string; size: number }) {
   return <pre className="max-h-[72vh] w-full overflow-auto p-3 font-mono text-sm leading-[1.55] break-words whitespace-pre-wrap">{text}</pre>;
 }
 
-export function previewDialog(f: Pick<FileItem, 'name' | 'mime' | 'size' | 'created_at'>, url: string) {
+export function previewDialog(f: Pick<FileItem, 'name' | 'mime' | 'size' | 'created_at'>, url: string, watermark?: string) {
   const kind = previewKind(f);
   const inline = url + (url.includes('?') ? '&' : '?') + 'inline=1';
   let content;
@@ -36,7 +36,11 @@ export function previewDialog(f: Pick<FileItem, 'name' | 'mime' | 'size' | 'crea
     size: kind ? 'preview' : undefined,
     children: (
       <>
-        <div className={PREVIEW_BOX}>{content}</div>
+        <div className={'relative ' + PREVIEW_BOX}>{content}
+          {watermark && (kind === 'pdf' || kind === 'text') && <div aria-hidden className="pointer-events-none absolute inset-0 flex flex-col items-center justify-around overflow-hidden select-none">
+            {[0,1,2].map(i => <span key={i} className="-rotate-12 text-center text-2xl font-bold break-all text-black/30 [text-shadow:0_0_3px_white]">{watermark}</span>)}
+          </div>}
+        </div>
         <div className="flex items-center gap-2 text-sm text-fg-2"><span className="min-w-0 flex-1">{`${fmtSize(f.size)} · added ${fmtDate(f.created_at)}`}</span></div>
       </>
     ),

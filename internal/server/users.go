@@ -9,6 +9,7 @@ import (
 )
 
 type User struct {
+	MFA                string `json:"mfa,omitempty"`
 	ID                 string `json:"id"`
 	Username           string `json:"username"`
 	DisplayName        string `json:"display_name"`
@@ -189,7 +190,7 @@ func (a *App) userCount() (int, error) {
 }
 func (a *App) usage(userID string) (int64, error) {
 	var used int64
-	err := a.db.QueryRow(`SELECT COALESCE((SELECT SUM(size) FROM files WHERE user_id=?),0) +
+	err := a.db.QueryRow(`SELECT COALESCE((SELECT SUM(size) FROM files WHERE user_id=?1),0) + COALESCE((SELECT SUM(size) FROM bin WHERE user_id=?1),0) +
 		COALESCE((SELECT SUM(size) FROM uploads WHERE user_id=?),0)`, userID, userID).Scan(&used)
 	return used, err
 }
@@ -198,7 +199,7 @@ func (a *App) usage(userID string) (int64, error) {
 func checkQuota(q querier, userID string, extra int64) error {
 	var quota, used int64
 	err := q.QueryRow(`SELECT quota_bytes,
-		COALESCE((SELECT SUM(size) FROM files WHERE user_id=users.id),0) +
+		COALESCE((SELECT SUM(size) FROM files WHERE user_id=users.id),0) + COALESCE((SELECT SUM(size) FROM bin WHERE user_id=users.id),0) +
 		COALESCE((SELECT SUM(size) FROM uploads WHERE user_id=users.id),0)
 		FROM users WHERE id=?`, userID).Scan(&quota, &used)
 	if err != nil {

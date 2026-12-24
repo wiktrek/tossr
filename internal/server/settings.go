@@ -18,17 +18,25 @@ import (
 // ServerSettings are editable by admins in the UI. Environment variables only
 // provide the initial values; once saved from the UI the database wins.
 type ServerSettings struct {
-	AppName         string `json:"app_name"` // shown in the interface, page titles and notifications
-	Signup          bool   `json:"signup"`
-	DefaultQuota    int64  `json:"default_quota"`
-	MaxFileSize     int64  `json:"max_file_size"`
-	DefaultRole     string `json:"default_role"`     // role id for new accounts
-	ChunkSize       int64  `json:"chunk_size"`       // bytes per upload request, multiple of encryption.SegSize
-	ParallelUploads int    `json:"parallel_uploads"` // files uploaded at once by the browser
-	SessionDays     int    `json:"session_days"`     // login lifetime
-	BaseURL         string `json:"base_url"`         // public URL used in copied links
-	ActivityKeep    int    `json:"activity_keep"`    // how long the activity log is kept, in ActivityUnit
-	ActivityUnit    string `json:"activity_unit"`    // day, month or year
+	IdleMinutes       int    `json:"idle_minutes"`
+	RequireMFA        bool   `json:"require_mfa"`
+	ParallelDownloads int    `json:"parallel_downloads"`
+	UploadHours       int    `json:"upload_hours"`
+	IPAllow           string `json:"ip_allow"`
+	IPBlock           string `json:"ip_block"`
+	CountryAllow      string `json:"country_allow"`
+	CountryBlock      string `json:"country_block"`
+	AppName           string `json:"app_name"` // shown in the interface, page titles and notifications
+	Signup            bool   `json:"signup"`
+	DefaultQuota      int64  `json:"default_quota"`
+	MaxFileSize       int64  `json:"max_file_size"`
+	DefaultRole       string `json:"default_role"`     // role id for new accounts
+	ChunkSize         int64  `json:"chunk_size"`       // bytes per upload request, multiple of encryption.SegSize
+	ParallelUploads   int    `json:"parallel_uploads"` // files uploaded at once by the browser
+	SessionDays       int    `json:"session_days"`     // login lifetime
+	BaseURL           string `json:"base_url"`         // public URL used in copied links
+	ActivityKeep      int    `json:"activity_keep"`    // how long the activity log is kept, in ActivityUnit
+	ActivityUnit      string `json:"activity_unit"`    // day, month or year
 
 	// ActivityDays is the old retention setting, only read to migrate saved settings.
 	ActivityDays int `json:"activity_days,omitempty"`
@@ -86,6 +94,18 @@ func (s *ServerSettings) normalize() error {
 	}
 	if s.ActivityKeep < 1 || s.ActivityKeep > limit {
 		return errf(400, "activity history must be kept between 1 and %d %ss", limit, s.ActivityUnit)
+	}
+	if s.ParallelDownloads == 0 {
+		s.ParallelDownloads = 8
+	}
+	if s.UploadHours == 0 {
+		s.UploadHours = 168
+	}
+	if s.IdleMinutes < 0 || s.IdleMinutes > 525600 || s.ParallelDownloads < 1 || s.ParallelDownloads > 100 || s.UploadHours < 1 || s.UploadHours > 2160 {
+		return errf(400, "invalid idle or transfer limits")
+	}
+	if err := s.checkLists(); err != nil {
+		return err
 	}
 	if s.SessionDays < 1 || s.SessionDays > 365 {
 		return errf(400, "session length must be between 1 and 365 days")
@@ -153,6 +173,12 @@ func (a *App) handlePutSettings(w http.ResponseWriter, r *http.Request, me *User
 	}
 	if err := s.normalize(); err != nil {
 		return err
+	}
+	if !a.networkAllowed(r, s) {
+		return errf(400, "these rules would block your current connection")
+	}
+	if s.RequireMFA && !me.TOTPEnabled {
+		return errf(400, "set up two-factor sign-in first")
 	}
 	if s.DefaultRole != "" {
 		if _, err := getRole(a.db, s.DefaultRole); err != nil {

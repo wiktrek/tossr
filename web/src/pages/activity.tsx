@@ -1,6 +1,8 @@
+import { tr } from '@/lib/language';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Empty, useTitle } from '@/components/common';
+import { saveBlob } from "@/lib/upload";
+import { Empty, fail, useTitle } from '@/components/common';
 import { api } from '@/lib/api';
 import { fmtDate, fmtSize, plural, timeAgo } from '@/lib/format';
 import { keys } from '@/lib/query';
@@ -8,7 +10,7 @@ import { useAppState } from '@/lib/store';
 import type { ActivityEvent } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Select } from '@/components/ui/input';
+import { Input, Select } from '@/components/ui/input';
 import { card, hideSm, numCell, pageHead, table } from '@/lib/styles';
 
 // one line describing an event; the account it concerns is shown separately in the admin view
@@ -17,6 +19,7 @@ export function eventText(e: ActivityEvent): string {
   const t = e.target;
   const via = d.via ? ` over ${d.via}` : '';
   switch (e.kind) {
+    case 'public_links_revoked': return `Revoked ${plural(d.shares, 'public share')} and disabled ${plural(d.drops, 'drop')}`;
     case 'login': return `Signed in${d.via ? ` with ${d.via}` : ''}${d.agent ? ` (${d.agent})` : ''}`;
     case 'login_failed': return d.reason === 'disabled' ? 'Sign-in refused: account disabled'
       : d.reason === 'totp' ? 'Failed sign-in: wrong two-factor code' : 'Failed sign-in: wrong password';
@@ -39,6 +42,9 @@ export function eventText(e: ActivityEvent): string {
     case 'role_created': return `Created role ${t}`;
     case 'role_updated': return `Changed role ${t}`;
     case 'role_deleted': return `Deleted role ${t}`;
+    case 'share_denied': return 'Access to a restricted share was denied';
+    case 'share_password_failed': return 'Incorrect share password';
+    case 'share_updated': return `Updated a share link for ${t}${Array.isArray(d.recipients) ? ' · ' + (d.recipients.join(', ') || 'Anyone with the link') : ''}`;
     case 'share_created': return `Created a share link for ${t}${d.log_downloads === false ? ' (downloads not logged)' : ''}`;
     case 'share_deleted': return `Removed the share link for ${t}`;
     case 'share_download': return `${t} downloaded through the link to ${d.link || t}${d.agent ? ` (${d.agent})` : ''}`;
@@ -77,6 +83,9 @@ const FILTERS: [string, string][] = [
   ['upload,file_upl,share_upl,drop_upl', 'Uploads'],
   ['upload,file_,folder_,selection_', 'Files and folders'],
   ['login', 'Sign-ins'],
+  ['login_failed,webdav_login_failed,share_denied,share_password_failed', 'Security failures'],
+  ['session', 'Sessions'],
+  ['public_links_revoked', 'Emergency revocations'],
   ['share', 'Share links'],
   ['drop', 'Drops'],
   ['user', 'User changes'],
@@ -87,27 +96,61 @@ const PAGE = 50;
 export function ActivityView({ endpoint, admin = false }: { endpoint: string; admin?: boolean }) {
   const { activityKeep } = useAppState();
   const [kind, setKind] = useState('');
+  const [filters, setFilters] = useState({ account: '', ip: '', target: '', from: '', until: '' });
+  const [exporting, setExporting] = useState(false);
+  const params = new URLSearchParams({ kind });
+  for (const [key, value] of Object.entries(filters)) {
+    if (!value) continue;
+    if (key === 'from' || key === 'until') {
+      const date = new Date(value + 'T00:00:00');
+      if (key === 'until') date.setDate(date.getDate() + 1);
+      params.set(key, String(date.getTime() / 1000));
+    } else params.set(key, value);
+  }
+  async function load(before: number, limit: number) {
+    const p = new URLSearchParams(params);
+    p.set('limit', String(limit));
+    if (before) p.set('before', String(before));
+    return api<ActivityEvent[]>('GET', endpoint + (endpoint.includes('?') ? '&' : '?') + p);
+  }
+  async function download() {
+    setExporting(true);
+    try {
+      const chunks: string[] = [];
+      let cursor = 0;
+      for (;;) {
+        const batch = await load(cursor, 200);
+        if (!batch.length) break;
+        chunks.push(JSON.stringify(batch).slice(1, -1));
+        if (batch.length < 200) break;
+        cursor = batch[batch.length - 1].id;
+      }
+      saveBlob(new Blob(['[', chunks.join(','), ']'], {type: 'application/json'}), 'activity.json');
+    } catch (e) { fail(e); } finally { setExporting(false); }
+  }
   const q = useInfiniteQuery({
-    queryKey: keys.activity(endpoint, kind),
+    queryKey: keys.activity(endpoint, params.toString()),
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => {
-      const p = new URLSearchParams({ limit: String(PAGE) });
-      if (pageParam) p.set('before', String(pageParam));
-      if (kind) p.set('kind', kind);
-      return api<ActivityEvent[]>('GET', `${endpoint}${endpoint.includes('?') ? '&' : '?'}${p}`);
-    },
+    queryFn: ({ pageParam }) => load(pageParam, PAGE),
     getNextPageParam: (last) => (last.length < PAGE ? undefined : last[last.length - 1].id),
   });
   const events = q.data?.pages.flat() ?? [];
   const who = (e: ActivityEvent) => e.actor || (e.actor_id ? 'deleted user' : 'visitor');
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={exporting || !events.length} onClick={download}>{exporting ? 'Exporting…' : 'Export JSON'}</Button>
         <Select auto value={kind} onChange={(e) => setKind(e.target.value)}>
           {FILTERS.filter(([k]) => admin || k !== 'user').map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </Select>
         <span className="min-w-0 flex-1" />
         <span className="text-sm text-fg-3">{`Kept for ${plural(activityKeep.n, activityKeep.unit)}`}</span>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+        {([['account','Username'], ['target','Target contains'], ['ip','IP address'], ['from','From'], ['until','Through']] as const).map(([field,label]) =>
+          <label key={field} className="grid min-w-0 gap-1 text-sm">{label}
+            <Input type={field === 'from' || field === 'until' ? 'date' : 'search'} value={filters[field]} onChange={e => setFilters({...filters, [field]: e.target.value})} />
+          </label>)}
       </div>
       <div className={card}>
         <table className={table}>
@@ -144,7 +187,7 @@ export function ActivityPage() {
   useTitle('Activity');
   return (
     <>
-      <div className={pageHead}><h1>Activity</h1></div>
+      <div className={pageHead}><h1>{tr('Activity')}</h1></div>
       <ActivityView endpoint="/api/activity" />
     </>
   );

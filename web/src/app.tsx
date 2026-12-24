@@ -19,8 +19,10 @@ const FilesPage = page('files', 'FilesPage');
 const SmartFolderPage = page('smart', 'SmartFolderPage');
 const DropsPage = page('drops', 'DropsPage');
 const DropDetailPage = page('drops', 'DropDetailPage');
+const IncomingPage = page('incoming', 'IncomingPage');
 const SharesPage = page('shares', 'SharesPage');
 const ActivityPage = page('activity', 'ActivityPage');
+const FactorGate = page('settings', 'FactorGate');
 const SettingsPage = page('settings', 'SettingsPage');
 const AdminPage = page('admin', 'AdminPage');
 const PublicDropPage = page('publicDrop', 'PublicDropPage');
@@ -52,6 +54,7 @@ function Routed() {
     return <Suspense fallback={null}><AuthPage key={m[1]} mode={m[1]} /></Suspense>;
   }
   if (!user) return <Redirect to="/login" />;
+  if (user.mfa && (!user.must_change_password || user.mfa === 'verify')) return <Suspense fallback={null}><FactorGate mode={user.mfa} /></Suspense>;
   if (user.must_change_password && r.kind !== 'pending') return <Redirect to="/change-password" />;
   if (r.kind === 'pending') {
     return user.must_change_password ? <Suspense fallback={null}><ForcedPasswordPage /></Suspense> : <Redirect to="/" />;
@@ -63,6 +66,7 @@ function Routed() {
     case 'files': content = <FilesPage key={m[1] || ''} folderId={m[1] || ''} />; break;
     case 'smart': content = <SmartFolderPage key={m[1]} id={m[1]} />; break;
     case 'drops': content = m[1] ? <DropDetailPage key={m[1]} id={m[1]} /> : <DropsPage />; break;
+    case 'incoming': content = <IncomingPage />; break;
     case 'shares': content = <SharesPage />; break;
     case 'activity': content = <ActivityPage />; break;
     case 'settings': content = <SettingsPage />; break;

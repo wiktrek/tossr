@@ -27,7 +27,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
   try { data = await res.json(); } catch { /* empty */ }
   if (!res.ok) {
     const signedIn = !!getState().user;
-    if (res.status === 401 && path.startsWith('/api/') && !path.startsWith('/api/p/') && path !== '/api/login' && signedIn) {
+    if (res.status === 401 && path.startsWith('/api/') && !path.startsWith('/api/p/') && path !== '/api/login' && path !== '/api/me/verify' && signedIn) {
       setUser(null);
       navigate('/login');
     }

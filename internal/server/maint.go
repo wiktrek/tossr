@@ -131,7 +131,7 @@ func (a *App) writeFullBackup(out io.Writer, progress func(done, total int)) (st
 	if err := add("storage/"+storageMarker, a.stor.marker()); err != nil {
 		return 0, 0, err
 	}
-	rows, err := sdb.Query(`SELECT id FROM files`)
+	rows, err := sdb.Query(`SELECT id FROM files UNION ALL SELECT id FROM bin WHERE size IS NOT NULL`)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -192,7 +192,7 @@ func (a *App) runVerify(args []string) (bool, error) {
 	if !a.stor.probe() {
 		return false, fmt.Errorf("storage %s is not available", a.stor.root)
 	}
-	rows, err := a.db.Query(`SELECT f.id, f.name, f.size, u.username FROM files f JOIN users u ON u.id=f.user_id`)
+	rows, err := a.db.Query(`SELECT f.id, f.name, f.size, u.username FROM (SELECT id,name,size,user_id FROM files UNION ALL SELECT id,name,size,user_id FROM bin WHERE size IS NOT NULL) f JOIN users u ON u.id=f.user_id`)
 	if err != nil {
 		return false, err
 	}

@@ -170,7 +170,7 @@ func (a *App) serveThumb(w http.ResponseWriter, r *http.Request, f *File) error 
 	}
 	defer blob.Close()
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, "", time.Unix(f.CreatedAt, 0), blob)
 	return nil

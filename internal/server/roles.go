@@ -244,7 +244,7 @@ func (a *App) handleUpdateRole(w http.ResponseWriter, r *http.Request, me *User)
 	if _, err := a.db.Exec(`UPDATE roles SET name=?, perms=?, max_share_days=? WHERE id=?`, f.Name, string(b), f.MaxShareDays, role.ID); err != nil {
 		return roleUniqueErr(err)
 	}
-	a.logEvent(r, Event{Actor: me.ID, Kind: "role_updated", Target: f.Name})
+	a.logEvent(r, Event{Actor: me.ID, Kind: "role_updated", Target: f.Name, Detail: map[string]any{"role_id": role.ID, "before": role.Perms, "after": f.Perms, "previous_days": role.MaxShareDays, "max_days": f.MaxShareDays}})
 	if role, err = getRole(a.db, role.ID); err != nil {
 		return err
 	}

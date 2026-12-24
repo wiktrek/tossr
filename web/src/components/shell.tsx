@@ -1,5 +1,7 @@
+import { tr } from '@/lib/language';
+import { Commands } from './commands';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpCircle, ChevronsUpDown, Clock, Folder, FolderSearch, Inbox, Link as LinkIcon, LogOut, Monitor, Moon, Settings, Shield, Sun, type LucideIcon } from 'lucide-react';
+import { Users, ArrowUpCircle, ChevronsUpDown, Clock, Folder, FolderSearch, Inbox, Link as LinkIcon, LogOut, Monitor, Moon, Settings, Shield, Sun, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { fmtSize } from '@/lib/format';
@@ -42,13 +44,13 @@ function NavItem({ href, icon: Ic, label, active }: { href: string; icon: Lucide
   return (
     <Link
       href={href}
-      title={label}
+      title={tr(label)}
       className={cn(
         'flex items-center gap-2.5 rounded-sm px-2 py-1.5 hover:no-underline',
         active ? 'bg-select font-medium text-fg' : 'text-fg-2 hover:bg-surface-2 hover:text-fg',
       )}
     >
-      <Ic className="flex-none" /><span className="truncate max-lg:hidden">{label}</span>
+      <Ic className="flex-none" /><span className="truncate max-lg:hidden">{tr(label)}</span>
     </Link>
   );
 }
@@ -110,6 +112,19 @@ function UserMenu({ path }: { path: string }) {
 
 const Dot = () => <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-warn" />;
 
+function SecurityAlerts({ admin, userId }: { admin: boolean; userId: string }) {
+  const alerts = useQuery({
+    queryKey: ['alerts', admin, userId],
+    queryFn: () => api<{ name: string; kind: string; count: number }[]>('GET', '/api/alerts'),
+    refetchInterval: 30000,
+  });
+  if (!alerts.data?.length) return null;
+  return <div role="alert" className="mb-4 rounded-sm border border-warn p-3 text-sm">
+    <Link href={admin ? '/admin/activity' : '/activity'} className="font-medium">Security alert · Review activity</Link>
+    {alerts.data.map((a,i) => <p key={i}>{a.name} · {a.count} {a.kind === 'share_denied' ? 'denied share requests' : a.kind === 'share_password_failed' ? 'incorrect link passwords' : 'failed sign-ins'} in the last 10 minutes</p>)}
+  </div>;
+}
+
 export function Shell({ path, children }: { path: string; children: ReactNode }) {
   const { user, appName } = useAppState();
   if (!user) return null;
@@ -122,15 +137,17 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
         'max-lg:z-20 max-lg:h-auto max-lg:flex-row max-lg:items-center max-lg:gap-0.5 max-lg:overflow-x-auto max-lg:border-r-0 max-lg:border-b max-lg:py-1.5',
       )}>
         <Link className="flex items-center px-2 pt-0.5 pb-4 text-lg font-[650] text-fg hover:no-underline max-lg:py-0 max-lg:pr-1.5 max-lg:pl-0" href="/">{appName}</Link>
+        <Commands key={user.id} user={user} />
         <nav className="flex flex-col max-lg:flex-row max-lg:gap-0.5">
           <NavItem href="/" icon={Folder} label="Files" active={on('/')} />
           <NavItem href="/drops" icon={Inbox} label="Drops" active={on('/drops')} />
           <NavItem href="/shares" icon={LinkIcon} label="Shared links" active={on('/shares')} />
+          <NavItem href="/incoming" icon={Users} label="Shared with me" active={on('/incoming')} />
           <SmartFolders path={path} />
         </nav>
         <div className="flex-1" />
         <div className="px-2 py-2.5 text-sm text-fg-2 max-lg:hidden">
-          <div className="mb-0.5 text-fg-3">Storage</div>
+          <div className="mb-0.5 text-fg-3">{tr('Storage')}</div>
           {user.quota ? <Meter pct={pct} className="mt-1.5 mb-1" /> : null}
           <div>{user.quota ? `${fmtSize(user.used)} of ${fmtSize(user.quota)}` : `${fmtSize(user.used)} used`}</div>
         </div>
@@ -139,7 +156,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
           <ThemeButton />
         </div>
       </aside>
-      <main className="w-full max-w-[1180px] min-w-0 px-8 pt-[22px] pb-20 max-lg:px-4 max-lg:pt-4">{children}</main>
+      <main className="w-full max-w-[1180px] min-w-0 px-8 pt-[22px] pb-20 max-lg:px-4 max-lg:pt-4"><SecurityAlerts userId={user.id} admin={!!user.is_admin} />{children}</main>
     </div>
   );
 }

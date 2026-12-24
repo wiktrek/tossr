@@ -1,3 +1,5 @@
+import { createStore, del, get, keys as storedKeys, set } from 'idb-keyval';
+import { useAppState } from '@/lib/store';
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { api, errorMessage } from '@/lib/api';
@@ -15,6 +17,7 @@ import { Button } from './ui/button';
 type Status = 'queued' | 'uploading' | 'done' | 'error' | 'cancelled';
 
 interface Item {
+  owner: string;
   id: number;
   file: File;
   path: string;
@@ -53,26 +56,48 @@ export const uploads = {
   async add(entries: PickedFile[], folderId: string) {
     if (!entries.length) return;
     const items: Item[] = entries.map(({ file, path }) => ({
-      id: nextId++, file, path, name: path || file.name, folderId, loaded: 0, status: 'queued', cancelled: false,
+      owner: getState().user!.id, id: nextId++, file, path, name: path || file.name, folderId, loaded: 0, status: 'queued', cancelled: false,
     }));
     snap.items.push(...items);
     emit();
-    // start in batches so huge folder drops don't hit request limits
-    for (let i = 0; i < items.length; i += 500) {
-      const batch = items.slice(i, i + 500);
+    const limit = getState().parallelUploads;
+    const resume = localStorage.getItem('resume:' + items[0].owner) === 'yes';
+    // Give the first workers slots while the server prepares the rest.
+    const first = items.length > 2 * limit ? limit : items.length;
+    const batches: Promise<void>[] = [];
+    async function prepare(batch: Item[]) {
       try {
         const res = await api<{ uploads: UploadSlot[]; chunk_size: number }>('POST', '/api/uploads', {
           folder_id: folderId || '',
           files: batch.map((it) => ({ name: it.file.name, size: it.file.size, path: it.path })),
         });
         batch.forEach((it, j) => { it.slot = res.uploads[j]; it.chunk = res.chunk_size; });
+        for (const it of batch) {
+          if (it.cancelled) uploads.cancel(it);
+          else if (resume) {
+            // IndexedDB orders these writes before subsequent completion deletes.
+            void persist(it).catch(() => {
+              fail(new Error('Browser storage unavailable. Keep this tab open to finish uploading.'));
+            });
+          }
+        }
       } catch (e) {
-        batch.forEach((it) => { it.status = 'error'; it.error = errorMessage(e); });
+        for (const it of batch) {
+          if (!it.cancelled) { it.status = 'error'; it.error = errorMessage(e); }
+        }
+        emit();
         fail(e);
       }
     }
-    emit();
-    await pool(items.filter((it) => it.slot), getState().parallelUploads, (it) => this.run(it));
+    batches.push(prepare(items.slice(0, first)));
+    for (let i = first; i < items.length; i += 500) {
+      const batch = items.slice(i, i + 500);
+      batches.push(batches[batches.length - 1].then(() => prepare(batch)));
+    }
+    await pool(items, limit, async (it, index) => {
+      await batches[index < first ? 0 : 1 + Math.floor((index - first) / 500)];
+      if (it.slot && !it.cancelled) await runOnce(it);
+    });
   },
 
   async run(it: Item) {
@@ -80,6 +105,7 @@ export const uploads = {
     update(it, { status: 'uploading' });
     try {
       await uploadToSlot(it.slot, it.file, it.chunk || getState().chunkSize, (n) => { it.loaded = n; emitSoon(); }, () => it.cancelled);
+      forget(it);
       update(it, { status: 'done', loaded: it.file.size });
       fileLanded(it.folderId);
     } catch (e) {
@@ -89,14 +115,14 @@ export const uploads = {
   },
 
   cancel(it: Item) {
-    it.cancelled = true;
+    forget(it); it.cancelled = true;
     if (it.slot && it.status !== 'done') {
       api('DELETE', `/api/uploads/${it.slot.id}`, undefined, { 'X-Upload-Token': it.slot.token }).catch(() => {});
     }
     update(it, { status: 'cancelled' });
   },
 
-  clear() { snap.items = []; emit(); },
+  clear() { snap.items.forEach(forget); snap.items = []; emit(); },
   toggle() { snap.collapsed = !snap.collapsed; emit(); },
 };
 
@@ -104,9 +130,38 @@ window.addEventListener('beforeunload', (e) => {
   if (snap.items.some(active) || publicUpload.busy) { e.preventDefault(); e.returnValue = ''; }
 });
 
+let store: ReturnType<typeof createStore>;
+function queue(){return store ||= createStore('tossr-queue','uploads');}
+function queueKey(it:Item){return it.owner+':'+it.slot?.id;}
+async function persist(it: Item) { await set(queueKey(it), it, queue()); }
+function forget(it:Item){if(it.slot && window.indexedDB) void del(queueKey(it),queue()).catch(()=>{});}
+async function runOnce(it:Item){
+  if (navigator.locks) await navigator.locks.request(queueKey(it), {ifAvailable:true}, async lock=>{
+    if(lock) await uploads.run(it);
+    else update(it,{status:'error',error:'Uploading in another tab'});
+  });
+  else await uploads.run(it);
+}
+async function recover(owner:string){
+  const pending: Item[]=[];
+  for(const key of await storedKeys(queue())){
+    if(!String(key).startsWith(owner+':'))continue;
+    const it=await get<Item>(key,queue());
+    if(!it?.slot||it.owner!==owner||getState().user?.id!==owner||snap.items.some(x=>x.slot?.id===it.slot?.id))continue;
+    it.id=nextId++;snap.items.push(it);pending.push(it);
+  }
+  emit();
+  await pool(pending,getState().parallelUploads,runOnce);
+}
 export function UploadPanel() {
-  const { items, collapsed } = useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => snap);
+  const { user } = useAppState();
+  const owner=user && !user.mfa && !user.must_change_password ? user.id : '';
+  useEffect(()=>{
+    if(owner && localStorage.getItem('resume:'+owner)==='yes') void recover(owner).catch(fail);
+  },[owner]);
+  const { items: all, collapsed } = useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => snap);
   const ref = useRef<HTMLDivElement>(null);
+  const items=all.filter(it=>it.owner===owner);
   const shown = items.length > 0;
   // toasts sit in the same corner: lift them above the panel
   useEffect(() => {
@@ -140,6 +195,7 @@ export function UploadPanel() {
               <div className="flex items-center gap-2 text-md">
                 <span className="min-w-0 flex-1 truncate" title={it.name}>{it.name}</span>
                 <span className={cn('text-xs whitespace-nowrap', it.status === 'error' ? 'text-danger' : 'text-fg-3')}>{st}</span>
+                {it.status==='error' && it.slot && <Button size="sm" onClick={()=>runOnce(it)}>Retry</Button>}
                 {active(it) ? <Button variant="ghost" size="icon-sm" title="Cancel" onClick={() => uploads.cancel(it)}><X /></Button> : null}
               </div>
               <Progress pct={it.status === 'done' ? 100 : pct} className="mt-[5px] h-0.5" fill={fill} />

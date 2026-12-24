@@ -136,6 +136,9 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 		if r.TLS != nil || (a.cfg.TrustProxy && r.Header.Get("X-Forwarded-Proto") == "https") {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "private, no-store")
+		}
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), interest-cohort=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -152,12 +155,13 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 			_ = writeJSON(w, http.StatusForbidden, map[string]any{"error": "missing X-Tossr header"})
 			return
 		}
-		next.ServeHTTP(w, r)
+		a.guard(w, r, next)
 	})
 }
 
 func (a *App) routes() http.Handler {
 	m := http.NewServeMux()
+	a.extraRoutes(m)
 
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if !a.stor.available.Load() {
@@ -178,6 +182,11 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("DELETE /api/me/login-codes", a.authed(a.handleCancelLoginCodes))
 	m.HandleFunc("POST /api/me/password", a.authedOpts(a.handleChangePassword, true))
 	m.HandleFunc("PATCH /api/me", a.authed(a.handleUpdateMe))
+	m.HandleFunc("DELETE /api/me/sessions", a.authed(a.handleOtherSessions))
+	m.HandleFunc("GET /api/incoming", a.authed(a.handleIncoming))
+	m.HandleFunc("GET /api/alerts", a.authed(a.handleAlerts))
+	m.HandleFunc("GET /api/admin/public-links", a.admin(a.handlePublicInventory))
+	m.HandleFunc("DELETE /api/admin/public-links", a.admin(a.handleEmergency))
 	m.HandleFunc("GET /api/me/sessions", a.authed(a.handleMySessions))
 	m.HandleFunc("DELETE /api/me/sessions/{id}", a.authed(a.handleRevokeMySession))
 	m.HandleFunc("GET /api/activity", a.authed(a.handleMyActivity))
@@ -200,9 +209,12 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/folders/{id}", a.authed(a.handleListFolder))
 	m.HandleFunc("GET /api/folders/{id}/zip", a.authed(a.handleZip))
 	m.HandleFunc("POST /api/folders", a.authed(a.handleCreateFolder))
+	m.HandleFunc("POST /api/move", a.authed(a.handleMoveItems))
 	m.HandleFunc("PATCH /api/folders/{id}", a.authed(a.handleUpdateFolder))
 	m.HandleFunc("DELETE /api/folders/{id}", a.authed(a.handleDeleteFolder))
 	m.HandleFunc("GET /api/tree", a.authed(a.handleTree))
+	m.HandleFunc("POST /api/library", a.authed(a.library))
+	m.HandleFunc("GET /api/archive/{id}", a.authed(a.archive))
 	m.HandleFunc("GET /api/search", a.authed(a.handleSearch))
 	m.HandleFunc("GET /api/files/{id}/download", a.authed(a.handleDownload))
 	m.HandleFunc("GET /api/files/{id}/thumb", a.authed(a.handleThumb))
@@ -228,7 +240,8 @@ func (a *App) routes() http.Handler {
 
 	// shares
 	m.HandleFunc("GET /api/shares", a.authed(a.handleListShares))
-	m.HandleFunc("POST /api/shares", a.authed(a.handleCreateShare))
+	m.HandleFunc("POST /api/shares", a.authed(a.handleSaveShare))
+	m.HandleFunc("PATCH /api/shares/{id}", a.authed(a.handleSaveShare))
 	m.HandleFunc("DELETE /api/shares/{id}", a.authed(a.handleDeleteShare))
 
 	// drops

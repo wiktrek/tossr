@@ -279,6 +279,46 @@ var migrations = []string{
 	`CREATE INDEX files_user_created ON files(user_id, created_at);
 	CREATE INDEX folders_user_name ON folders(user_id, name COLLATE NOCASE);
 	ANALYZE;`,
+	// 17: optional recipient-facing text for each share
+	`ALTER TABLE shares ADD COLUMN title TEXT NOT NULL DEFAULT '';
+	ALTER TABLE shares ADD COLUMN message TEXT NOT NULL DEFAULT '';`,
+
+	`ALTER TABLE shares ADD COLUMN recipients TEXT NOT NULL DEFAULT '{}';`,
+	`ALTER TABLE shares ADD COLUMN rights TEXT NOT NULL DEFAULT '{}';
+ ALTER TABLE folders ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+ ALTER TABLE files ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+ CREATE TABLE teams(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE);
+ CREATE TABLE team_users(team TEXT REFERENCES teams(id) ON DELETE CASCADE,user_id TEXT REFERENCES users(id) ON DELETE CASCADE,PRIMARY KEY(team,user_id));
+ CREATE TABLE trusted_devices(hash TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL);
+ CREATE TABLE passkeys(id BLOB PRIMARY KEY,user_id TEXT REFERENCES users(id) ON DELETE CASCADE,data TEXT NOT NULL);
+ CREATE TABLE ceremonies(hash TEXT PRIMARY KEY,subject TEXT NOT NULL,data TEXT NOT NULL,expires INTEGER NOT NULL);
+ ALTER TABLE sessions ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;
+ ALTER TABLE uploads ADD COLUMN touched INTEGER NOT NULL DEFAULT 0;
+ UPDATE uploads SET touched=created_at;`,
+	`ALTER TABLE users ADD COLUMN trash_days INTEGER DEFAULT 30;
+ CREATE TABLE bin(id TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id) ON DELETE CASCADE,batch TEXT,parent TEXT,name TEXT,created INTEGER,private INTEGER,deleted INTEGER,size INTEGER,mime TEXT,thumb INTEGER);
+ CREATE INDEX bin_owner ON bin(user_id,batch);
+ CREATE TABLE notes(owner TEXT REFERENCES users(id) ON DELETE CASCADE,item TEXT,star INTEGER DEFAULT 0,seen INTEGER DEFAULT 0,description TEXT DEFAULT '',PRIMARY KEY(owner,item));
+ CREATE TABLE comments(owner TEXT REFERENCES users(id) ON DELETE CASCADE,item TEXT,body TEXT,at INTEGER);
+ CREATE INDEX comment_item ON comments(owner,item);
+ CREATE TABLE bin_tags(item TEXT REFERENCES bin(id) ON DELETE CASCADE,tag TEXT REFERENCES tags(id) ON DELETE CASCADE,PRIMARY KEY(item,tag));
+ CREATE TABLE bin_sources(item TEXT PRIMARY KEY REFERENCES bin(id) ON DELETE CASCADE,drop_id TEXT REFERENCES drops(id) ON DELETE SET NULL,submission_id TEXT REFERENCES submissions(id) ON DELETE SET NULL);
+ CREATE TRIGGER bin_metadata AFTER INSERT ON bin BEGIN
+ INSERT INTO bin_tags SELECT file_id,tag_id FROM file_tags WHERE file_id=NEW.id;
+ INSERT INTO bin_tags SELECT folder_id,tag_id FROM folder_tags WHERE folder_id=NEW.id;
+ INSERT INTO bin_sources SELECT id,drop_id,submission_id FROM files WHERE id=NEW.id AND (drop_id IS NOT NULL OR submission_id IS NOT NULL);
+ END;`,
+	`ALTER TABLE shares ADD COLUMN bandwidth INTEGER NOT NULL DEFAULT 0;
+ ALTER TABLE shares ADD COLUMN watermark TEXT NOT NULL DEFAULT '';
+ CREATE TABLE share_daily(share_id TEXT REFERENCES shares(id) ON DELETE CASCADE, day TEXT, downloads INTEGER NOT NULL, PRIMARY KEY(share_id,day));
+ CREATE TRIGGER share_download_day AFTER UPDATE OF downloads ON shares WHEN NEW.downloads=OLD.downloads+1 BEGIN
+ INSERT INTO share_daily VALUES(NEW.id,date('now'),1)
+ ON CONFLICT(share_id,day) DO UPDATE SET downloads=downloads+1;
+ END;`,
+	`DROP INDEX files_folder;
+	DROP INDEX folders_parent;
+	CREATE INDEX files_folder ON files(user_id, folder_id, name COLLATE NOCASE);
+	CREATE INDEX folders_parent ON folders(user_id, parent_id, name COLLATE NOCASE);`,
 }
 
 func migrate(db *sql.DB) error {

@@ -50,6 +50,10 @@ type Config struct {
 }
 
 type App struct {
+	bandwidth     shareRates
+	transferMu    sync.Mutex
+	transfers     map[string]int
+	notifyLimit   chan struct{}
 	cfg           Config
 	db            *sql.DB
 	stor          *storage
@@ -124,6 +128,7 @@ func loadConfig() Config {
 func newApp(cfg Config) (*App, error) {
 	a := &App{
 		cfg:           cfg,
+		notifyLimit:   make(chan struct{}, 8),
 		loginRL:       newRateLimiter(10, 10*time.Minute),
 		accountRL:     newRateLimiter(30, 15*time.Minute),
 		webhookClient: webhook.NewClient(cfg.WebhookLAN),
