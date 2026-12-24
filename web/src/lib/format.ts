@@ -60,9 +60,10 @@ export function fileKind(name: string, mime = ''): FileKind {
   return 'file';
 }
 
-type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'text';
+type PreviewKind = 'zip' | 'image' | 'video' | 'audio' | 'pdf' | 'text';
 
 export function previewKind(f: { name: string; mime?: string }): PreviewKind | null {
+  if (f.name.toLowerCase().endsWith('.zip')) return 'zip';
   const m = f.mime || '';
   if (m === 'image/svg+xml') return null;
   if (m.startsWith('image/')) return 'image';

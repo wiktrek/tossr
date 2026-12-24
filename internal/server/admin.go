@@ -285,6 +285,7 @@ func (a *App) janitor(ctx context.Context) {
 }
 
 func (a *App) cleanup() {
+	a.expireTransfers()
 	defer a.db.Exec(`PRAGMA optimize`) // refresh query planner statistics
 	day := now() - 24*3600
 	exec := func(q string, args ...any) {
@@ -296,6 +297,7 @@ func (a *App) cleanup() {
 	for _, table := range []string{"notes", "comments"} {
 		exec("DELETE FROM " + table + " WHERE item NOT IN (SELECT id FROM files UNION SELECT id FROM folders UNION SELECT id FROM bin)")
 	}
+	exec("DELETE FROM devices WHERE expires<=?", now())
 	exec(`DELETE FROM sessions WHERE expires_at < ?`, now())
 	exec(`DELETE FROM login_codes WHERE expires_at < ?`, now())
 	exec(`DELETE FROM events WHERE at < ?`, a.settings().activityCutoff(time.Now()))

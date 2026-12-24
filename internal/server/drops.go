@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"path"
@@ -12,6 +13,9 @@ import (
 )
 
 type Drop struct {
+	Brand  string   `json:"brand"`
+	TagIDs []string `json:"tag_ids"`
+
 	ID             string `json:"id"`
 	UserID         string `json:"-"`
 	Slug           string `json:"slug"`
@@ -46,17 +50,21 @@ type Drop struct {
 const dropCols = `d.id, d.user_id, d.slug, d.title, d.description, COALESCE(d.folder_id,''), d.password_hash, d.expires_at,
 	d.max_file_size, d.max_files, d.max_submissions, d.max_total_size, d.allowed_types, d.require_name, d.require_email,
 	d.allow_message, d.subfolders, d.active, d.webhook_url, d.webhook_format, d.created_at,
-	d.strip_metadata, d.random_names, d.hide_ip,
+	d.strip_metadata, d.random_names, d.hide_ip,d.brand,(SELECT json_group_array(tag_id) FROM drop_tags WHERE drop_id=d.id),
 	(SELECT COUNT(*) FROM submissions s WHERE s.drop_id=d.id),
 	COALESCE((SELECT SUM(total_size) FROM submissions s WHERE s.drop_id=d.id),0) +
 	COALESCE((SELECT SUM(size) FROM uploads u WHERE u.drop_id=d.id),0)`
 
 func scanDrop(s interface{ Scan(...any) error }) (*Drop, error) {
 	d := &Drop{}
+	var tags string
 	err := s.Scan(&d.ID, &d.UserID, &d.Slug, &d.Title, &d.Description, &d.FolderID, &d.PasswordHash, &d.ExpiresAt,
 		&d.MaxFileSize, &d.MaxFiles, &d.MaxSubmissions, &d.MaxTotalSize, &d.AllowedTypes, &d.RequireName, &d.RequireEmail,
 		&d.AllowMessage, &d.Subfolders, &d.Active, &d.WebhookURL, &d.WebhookFormat, &d.CreatedAt,
-		&d.StripMetadata, &d.RandomNames, &d.HideIP, &d.SubmissionCount, &d.BytesReceived)
+		&d.StripMetadata, &d.RandomNames, &d.HideIP, &d.Brand, &tags, &d.SubmissionCount, &d.BytesReceived)
+	if err == nil {
+		err = json.Unmarshal([]byte(tags), &d.TagIDs)
+	}
 	d.HasPassword = d.PasswordHash != ""
 	return d, err
 }
@@ -102,6 +110,9 @@ func (a *App) ensureDropFolder(q querier, dropID string) (string, error) {
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$`)
 
 type dropForm struct {
+	Brand  string   `json:"brand"`
+	TagIDs []string `json:"tag_ids"`
+
 	Slug           string  `json:"slug"`
 	Title          string  `json:"title"`
 	Description    string  `json:"description"`
@@ -169,6 +180,10 @@ func typeAllowed(rules, name string) bool {
 }
 
 func (f *dropForm) validate() error {
+	f.Brand = strings.TrimSpace(f.Brand)
+	if len(f.Brand) > 120 || len(f.TagIDs) > 50 {
+		return errf(400, "use a shorter brand or fewer tags")
+	}
 	f.Title = strings.TrimSpace(f.Title)
 	f.Description = strings.TrimSpace(f.Description)
 	if f.Title == "" || len(f.Title) > 120 {
@@ -290,6 +305,22 @@ func (a *App) saveDrop(w http.ResponseWriter, r *http.Request, u *User, existing
 			return err
 		}
 	}
+	if _, err := tx.Exec("UPDATE drops SET brand=? WHERE id=?", f.Brand, d.ID); err != nil {
+		return err
+	}
+	if f.TagIDs != nil && u.can("organize") {
+		if _, err := tx.Exec("DELETE FROM drop_tags WHERE drop_id=?", d.ID); err != nil {
+			return err
+		}
+		for _, id := range f.TagIDs {
+			if _, err := getTag(tx, u.ID, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec("INSERT OR IGNORE INTO drop_tags VALUES(?,?)", d.ID, id); err != nil {
+				return err
+			}
+		}
+	}
 	saved, err := getDrop(tx, d.ID, "")
 	if err != nil {
 		return err
@@ -338,6 +369,7 @@ func (a *App) handleDeleteDrop(w http.ResponseWriter, r *http.Request, u *User) 
 }
 
 type Submission struct {
+	Decision  string  `json:"decision"`
 	ID        string  `json:"id"`
 	FolderID  string  `json:"folder_id"`
 	Name      string  `json:"name"`
@@ -365,7 +397,7 @@ func (a *App) handleGetDrop(w http.ResponseWriter, r *http.Request, u *User) err
 			d.FolderPath = append(d.FolderPath, c.Name)
 		}
 	}
-	rows, err := a.db.Query(`SELECT id, COALESCE(folder_id,''), name, email, message, ip, status, file_count, total_size, created_at
+	rows, err := a.db.Query(`SELECT id, COALESCE(folder_id,''), name, email, message, ip, status, decision,file_count, total_size, created_at
 		FROM submissions WHERE drop_id=? ORDER BY created_at DESC LIMIT 500`, d.ID)
 	if err != nil {
 		return err
@@ -374,7 +406,7 @@ func (a *App) handleGetDrop(w http.ResponseWriter, r *http.Request, u *User) err
 	byID := map[string]*Submission{}
 	for rows.Next() {
 		s := &Submission{Files: []*File{}}
-		if err := rows.Scan(&s.ID, &s.FolderID, &s.Name, &s.Email, &s.Message, &s.IP, &s.Status, &s.FileCount, &s.TotalSize, &s.CreatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.FolderID, &s.Name, &s.Email, &s.Message, &s.IP, &s.Status, &s.Decision, &s.FileCount, &s.TotalSize, &s.CreatedAt); err != nil {
 			rows.Close()
 			return err
 		}
@@ -435,4 +467,26 @@ func (a *App) handleDeleteSubmission(w http.ResponseWriter, r *http.Request, u *
 	}
 	a.removeBlobs(ids)
 	return writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (a *App) reviewSubmission(w http.ResponseWriter, r *http.Request, u *User) error {
+	if err := requirePerm(u, "drops"); err != nil {
+		return err
+	}
+	var body struct{ Decision string }
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if body.Decision != "approved" && body.Decision != "rejected" {
+		return errf(400, "invalid decision")
+	}
+	res, err := a.db.Exec(`UPDATE submissions SET decision=? WHERE id=? AND status='complete'
+ AND drop_id IN (SELECT id FROM drops WHERE user_id=?)`, body.Decision, r.PathValue("id"), u.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return errNotFound
+	}
+	return writeJSON(w, 200, true)
 }

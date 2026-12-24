@@ -279,7 +279,29 @@ var migrations = []string{
 	`CREATE INDEX files_user_created ON files(user_id, created_at);
 	CREATE INDEX folders_user_name ON folders(user_id, name COLLATE NOCASE);
 	ANALYZE;`,
-	// 17: optional recipient-facing text for each share
+	`ALTER TABLE uploads ADD COLUMN public_upload INTEGER NOT NULL DEFAULT 1;`,
+	`CREATE TABLE transfers (
+ token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ expires INTEGER NOT NULL, once_only INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0
+);
+ALTER TABLE uploads ADD COLUMN transfer TEXT REFERENCES transfers(token) ON DELETE CASCADE;
+ALTER TABLE files ADD COLUMN transfer TEXT REFERENCES transfers(token) ON DELETE CASCADE;
+CREATE INDEX transfer_files ON files(transfer);
+CREATE INDEX transfer_slots ON uploads(transfer);`,
+	`CREATE TABLE devices (
+ id TEXT PRIMARY KEY, secret TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ name TEXT NOT NULL, seen INTEGER NOT NULL, expires INTEGER NOT NULL
+);
+ALTER TABLE transfers ADD COLUMN device TEXT;
+CREATE INDEX device_transfers ON transfers(device);`,
+	`ALTER TABLE drops ADD COLUMN brand TEXT NOT NULL DEFAULT '';
+ALTER TABLE submissions ADD COLUMN decision TEXT NOT NULL DEFAULT '';
+CREATE TABLE drop_tags (
+ drop_id TEXT NOT NULL REFERENCES drops(id) ON DELETE CASCADE,
+ tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+ PRIMARY KEY(drop_id, tag_id)
+);`,
+	// 21: optional recipient-facing text for each share
 	`ALTER TABLE shares ADD COLUMN title TEXT NOT NULL DEFAULT '';
 	ALTER TABLE shares ADD COLUMN message TEXT NOT NULL DEFAULT '';`,
 
@@ -302,11 +324,11 @@ var migrations = []string{
  CREATE TABLE comments(owner TEXT REFERENCES users(id) ON DELETE CASCADE,item TEXT,body TEXT,at INTEGER);
  CREATE INDEX comment_item ON comments(owner,item);
  CREATE TABLE bin_tags(item TEXT REFERENCES bin(id) ON DELETE CASCADE,tag TEXT REFERENCES tags(id) ON DELETE CASCADE,PRIMARY KEY(item,tag));
- CREATE TABLE bin_sources(item TEXT PRIMARY KEY REFERENCES bin(id) ON DELETE CASCADE,drop_id TEXT REFERENCES drops(id) ON DELETE SET NULL,submission_id TEXT REFERENCES submissions(id) ON DELETE SET NULL);
+ CREATE TABLE bin_sources(item TEXT PRIMARY KEY REFERENCES bin(id) ON DELETE CASCADE,drop_id TEXT REFERENCES drops(id) ON DELETE SET NULL,submission_id TEXT REFERENCES submissions(id) ON DELETE SET NULL,transfer TEXT REFERENCES transfers(token) ON DELETE CASCADE);
  CREATE TRIGGER bin_metadata AFTER INSERT ON bin BEGIN
  INSERT INTO bin_tags SELECT file_id,tag_id FROM file_tags WHERE file_id=NEW.id;
  INSERT INTO bin_tags SELECT folder_id,tag_id FROM folder_tags WHERE folder_id=NEW.id;
- INSERT INTO bin_sources SELECT id,drop_id,submission_id FROM files WHERE id=NEW.id AND (drop_id IS NOT NULL OR submission_id IS NOT NULL);
+ INSERT INTO bin_sources SELECT id,drop_id,submission_id,transfer FROM files WHERE id=NEW.id AND (drop_id IS NOT NULL OR submission_id IS NOT NULL OR transfer IS NOT NULL);
  END;`,
 	`ALTER TABLE shares ADD COLUMN bandwidth INTEGER NOT NULL DEFAULT 0;
  ALTER TABLE shares ADD COLUMN watermark TEXT NOT NULL DEFAULT '';

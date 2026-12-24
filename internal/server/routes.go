@@ -235,6 +235,11 @@ func (a *App) routes() http.Handler {
 
 	// uploads (chunk endpoints are token-authenticated, shared by owners and drop visitors)
 	m.HandleFunc("POST /api/uploads", a.authed(a.handleInitUpload))
+	m.HandleFunc("POST /api/devices", a.authed(a.registerDevice))
+	m.HandleFunc("POST /api/devices/{id}", a.authed(a.sendDevice))
+	m.HandleFunc("GET /api/devices", a.authed(a.listDevices))
+	m.HandleFunc("POST /api/p/receive", a.h(a.receiveDevice))
+	m.HandleFunc("GET /api/p/send/{token}", a.h(a.downloadTransfer))
 	m.HandleFunc("PUT /api/uploads/{id}", a.h(a.handleChunk))
 	m.HandleFunc("DELETE /api/uploads/{id}", a.h(a.handleCancelUpload))
 
@@ -250,6 +255,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/drops/{id}", a.authed(a.handleGetDrop))
 	m.HandleFunc("PUT /api/drops/{id}", a.authed(a.handleUpdateDrop))
 	m.HandleFunc("DELETE /api/drops/{id}", a.authed(a.handleDeleteDrop))
+	m.HandleFunc("PATCH /api/submissions/{id}", a.authed(a.reviewSubmission))
+	m.HandleFunc("GET /api/p/submissions/{id}/receipt", a.h(a.receipt))
 	m.HandleFunc("DELETE /api/submissions/{id}", a.authed(a.handleDeleteSubmission))
 	m.HandleFunc("POST /api/drops/{id}/webhook-test", a.authed(a.handleTestWebhook))
 

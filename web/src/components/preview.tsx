@@ -8,6 +8,19 @@ const TEXT_LIMIT = 262144;
 
 export const PREVIEW_BOX = 'grid min-h-40 place-items-center overflow-hidden rounded-sm bg-surface-2';
 
+function Archive({ url }: { url: string }) {
+  const [text, setText] = useState('Loading…');
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetch(url + '&archive=1', { signal: ctl.signal }).then(async r => {
+      const entries = await r.json();
+      setText(r.ok ? entries.join('\n') || 'Empty archive' : entries.error);
+    }).catch(() => { if (!ctl.signal.aborted) setText('Could not read ZIP directory.'); });
+    return () => ctl.abort();
+  }, [url]);
+  return <pre className="max-h-[72vh] w-full overflow-auto p-3 text-sm">{text}</pre>;
+}
+
 function TextPreview({ url, size }: { url: string; size: number }) {
   const [text, setText] = useState('Loading…');
   useEffect(() => {
@@ -29,6 +42,7 @@ export function previewDialog(f: Pick<FileItem, 'name' | 'mime' | 'size' | 'crea
   else if (kind === 'video') content = <video className="block max-h-[72vh] max-w-full" src={inline} controls autoPlay />;
   else if (kind === 'audio') content = <audio className="my-10 w-[90%]" src={inline} controls autoPlay />;
   else if (kind === 'pdf') content = <iframe className="h-[72vh] w-full border-0 bg-white" src={inline} title={f.name} />;
+  else if (kind === 'zip') content = <Archive url={inline} />;
   else if (kind === 'text') content = <TextPreview url={inline} size={f.size} />;
   else content = <Empty className="p-[30px]" title="No preview for this file type"><p>{f.mime}</p></Empty>;
   modal({

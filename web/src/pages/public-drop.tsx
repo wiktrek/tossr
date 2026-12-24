@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Brand, Field, FileIcon, PrivacyNote, Progress, useTitle } from '@/components/common';
+import { Brand, copyText, Field, FileIcon, PrivacyNote, Progress, useTitle } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { api, errorMessage } from '@/lib/api';
@@ -23,6 +23,7 @@ export const dropzone = (over: boolean) => cn(
 export const DROPZONE_TITLE = 'block font-medium text-fg';
 
 interface DropInfo {
+  brand?: string;
   title: string;
   owner: string;
   description?: string;
@@ -40,8 +41,8 @@ interface DropInfo {
   privacy?: Privacy;
 }
 
-export function PublicFrame({ children }: { children: ReactNode }) {
-  return <div className="flex min-h-screen flex-col items-center px-4 pt-12 pb-10 max-sm:pt-5"><Brand />{children}</div>;
+export function PublicFrame({ children, brand }: { children: ReactNode; brand?: string }) {
+  return <div className="flex min-h-screen flex-col items-center px-4 pt-12 pb-10 max-sm:pt-5">{brand ? <strong className="mb-5 text-xl break-all">{brand}</strong> : <Brand />}{children}</div>;
 }
 
 function extOk(name: string, rules?: string) {
@@ -55,7 +56,7 @@ function extOk(name: string, rules?: string) {
   });
 }
 
-type Phase = { kind: 'form' } | { kind: 'sending' } | { kind: 'done'; ok: number; failed: [string, string][] };
+type Phase = { kind: 'form' } | { kind: 'sending' } | { kind: 'done'; receipt: string; ok: number; failed: [string, string][] };
 
 interface Picked { id: number; file: File; error: string; loaded: number; failed?: string }
 
@@ -86,11 +87,11 @@ export function PublicDropPage({ slug }: { slug: string }) {
   );
 
   if (info.closed) {
-    return <PublicFrame><div className={PUBLIC_CARD}>{header}<p className={cn(notice, 'mt-[18px]')}>{`This drop is closed: ${info.closed}`}</p></div></PublicFrame>;
+    return <PublicFrame brand={info.brand}><div className={PUBLIC_CARD}>{header}<p className={cn(notice, 'mt-[18px]')}>{`This drop is closed: ${info.closed}`}</p></div></PublicFrame>;
   }
   if (info.password_required && password === null) {
     return (
-      <PublicFrame>
+      <PublicFrame brand={info.brand}>
         <div className={PUBLIC_CARD}>
           <h1>{info.title}</h1>
           <p className={FROM}>{`Send files to ${info.owner}`}</p>
@@ -100,7 +101,7 @@ export function PublicDropPage({ slug }: { slug: string }) {
     );
   }
   return (
-    <PublicFrame>
+    <PublicFrame brand={info.brand}>
       <div className={PUBLIC_CARD}>
         <DropForm key={round} slug={slug} info={info} password={password || ''} header={header} again={() => { setInfo(null); setRound(round + 1); }} />
       </div>
@@ -197,8 +198,11 @@ function DropForm({ slug, info, password, header, again }: { slug: string; info:
       }
     });
     publicUpload.busy = false;
-    try { await api('POST', `/api/p/submissions/${sub.submission_id}/finish`, undefined, { 'X-Submission-Token': sub.token }); } catch { /* ignore */ }
-    setPhase({ kind: 'done', ok: items.length - failed.length, failed });
+    let receipt = '';
+    try { await api('POST', `/api/p/submissions/${sub.submission_id}/finish`, undefined, { 'X-Submission-Token': sub.token });
+      receipt = `/receipt/${sub.submission_id}#${sub.token}`;
+    } catch { /* Uploaded files can still be recovered by the owner. */ }
+    setPhase({ kind: 'done', receipt, ok: items.length - failed.length, failed });
   }
 
   if (phase.kind === 'done') {
@@ -208,6 +212,7 @@ function DropForm({ slug, info, password, header, again }: { slug: string; info:
         <h1>{ok ? 'Files sent' : 'Upload failed'}</h1>
         <p className="mt-1.5 text-fg-2">{ok ? `${ok} file${ok > 1 ? 's' : ''} delivered to ${info.owner}.` : 'Nothing could be uploaded.'}</p>
         {failed.length ? <div className={cn(errorBox, 'mt-3.5 text-left')}>{failed.map(([n, m], i) => <div key={i}>{`${n}: ${m}`}</div>)}</div> : null}
+        {ok > 0 && <p className="mt-3">{phase.receipt ? <a className="underline" href={phase.receipt}>View receipt and review status</a> : 'Receipt unavailable'}</p>}
         <Button className="mt-5" onClick={again}>Send more files</Button>
       </div>
     );
@@ -292,4 +297,22 @@ function DropForm({ slug, info, password, header, again }: { slug: string; info:
       </div>
     </>
   );
+}
+
+export function ReceiptPage({ id }: { id: string }) {
+  useTitle('Upload receipt');
+  const [result, setResult] = useState<{ files: number; decision: string }>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api<{ files: number; decision: string }>('GET', '/api/p/submissions/' + encodeURIComponent(id) + '/receipt',
+      undefined, { 'X-Submission-Token': location.hash.slice(1) }).then(setResult).catch(e => setError(errorMessage(e)));
+  }, [id]);
+  return <PublicFrame><div className={PUBLIC_CARD}>
+    <h1>Upload receipt</h1>
+    {result ? <>
+      <p className="my-4">{result.files} received · {result.decision || 'Awaiting review'}</p>
+      <p>Save this private link to check the decision later.</p>
+      <Button className="mt-4" onClick={() => copyText(location.href)}>Copy receipt link</Button>
+    </> : <p>{error || 'Loading…'}</p>}
+  </div></PublicFrame>;
 }

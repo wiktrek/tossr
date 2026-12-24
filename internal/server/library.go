@@ -254,7 +254,7 @@ func (a *App) emptyBatch(owner, batch string, restore bool) error {
 		}
 		for _, q := range []string{
 			`INSERT INTO folders(id,user_id,parent_id,name,created_at,private) SELECT id,user_id,parent,name,created,private FROM bin WHERE user_id=?1 AND batch=?2 AND size IS NULL`,
-			`INSERT INTO files(id,user_id,folder_id,name,created_at,private,size,mime,thumb,drop_id,submission_id) SELECT id,user_id,parent,name,created,private,size,mime,thumb,drop_id,submission_id FROM bin LEFT JOIN bin_sources ON item=id WHERE user_id=?1 AND batch=?2 AND size IS NOT NULL`,
+			`INSERT INTO files(id,user_id,folder_id,name,created_at,private,size,mime,thumb,drop_id,submission_id,transfer) SELECT id,user_id,parent,name,created,private,size,mime,thumb,drop_id,submission_id,transfer FROM bin LEFT JOIN bin_sources ON item=id WHERE user_id=?1 AND batch=?2 AND size IS NOT NULL`,
 			`INSERT INTO file_tags SELECT item,tag FROM bin_tags JOIN bin ON item=id WHERE user_id=?1 AND batch=?2 AND size IS NOT NULL`,
 			`INSERT INTO folder_tags SELECT item,tag FROM bin_tags JOIN bin ON item=id WHERE user_id=?1 AND batch=?2 AND size IS NULL`,
 		} {

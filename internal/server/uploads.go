@@ -35,7 +35,7 @@ type uploadSlot struct {
 type uploadRow struct {
 	ID, TokenHash, UserID, FolderID, DropID, SubmissionID, Name string
 	Size, Received                                              int64
-	StripMetadata                                               bool
+	StripMetadata, Public                                       bool
 }
 
 // privacy options for uploads, set by the owner of a drop or link
@@ -45,13 +45,13 @@ type privacy struct {
 	HideIP        bool `json:"hide_ip"`        // don't record the sender's address or device
 }
 
-func (a *App) createUploadSlot(q querier, userID, folderID, dropID, submissionID, name string, size int64, p privacy) (*uploadSlot, error) {
+func (a *App) createUploadSlot(q querier, userID, folderID, dropID, submissionID, name string, size int64, public bool, p privacy) (*uploadSlot, error) {
 	s := &uploadSlot{ID: newID(), Token: randToken(24), Name: name}
 	if p.RandomNames {
 		name = randomFileName(name)
 	}
-	_, err := q.Exec(`INSERT INTO uploads(id, token_hash, user_id, folder_id, drop_id, submission_id, name, size, received, created_at, strip_metadata)
-		VALUES(?,?,?,?,?,?,?,?,0,?,?)`, s.ID, hashToken(s.Token), userID, nullable(folderID), nullable(dropID), nullable(submissionID), name, size, now(), p.StripMetadata)
+	_, err := q.Exec(`INSERT INTO uploads(id, token_hash, user_id, folder_id, drop_id, submission_id, name, size, received, created_at, strip_metadata, public_upload)
+		VALUES(?,?,?,?,?,?,?,?,0,?,?,?)`, s.ID, hashToken(s.Token), userID, nullable(folderID), nullable(dropID), nullable(submissionID), name, size, now(), p.StripMetadata, public)
 	return s, err
 }
 
@@ -78,6 +78,8 @@ func (a *App) validateSizes(files []uploadReq) (int64, error) {
 // POST /api/uploads — owner uploads into their own storage.
 func (a *App) handleInitUpload(w http.ResponseWriter, r *http.Request, u *User) error {
 	var body struct {
+		Duration int64       `json:"duration"`
+		Once     bool        `json:"once"`
 		FolderID string      `json:"folder_id"`
 		Files    []uploadReq `json:"files"`
 	}
@@ -107,6 +109,22 @@ func (a *App) handleInitUpload(w http.ResponseWriter, r *http.Request, u *User) 
 	if err := checkQuota(tx, u.ID, total); err != nil {
 		return err
 	}
+	token := ""
+	if body.Duration != 0 {
+		if err := requirePerm(u, "share"); err != nil {
+			return err
+		}
+		if err := requirePerm(u, "delete"); err != nil {
+			return err
+		}
+		if body.Duration != 3600 && body.Duration != 86400 {
+			return errf(400, "invalid duration")
+		}
+		token = randToken(24)
+		if _, err := tx.Exec("INSERT INTO transfers(token,user_id,expires,once_only) VALUES(?,?,?,?)", token, u.ID, now()+body.Duration, body.Once); err != nil {
+			return err
+		}
+	}
 	slots := make([]*uploadSlot, 0, len(body.Files))
 	dirCache := map[string]string{"": body.FolderID}
 	for _, f := range body.Files {
@@ -116,9 +134,14 @@ func (a *App) handleInitUpload(w http.ResponseWriter, r *http.Request, u *User) 
 				return err
 			}
 		}
-		s, err := a.createUploadSlot(tx, u.ID, folder, "", "", sanitizeName(f.Name), f.Size, privacy{StripMetadata: u.StripMetadata})
+		s, err := a.createUploadSlot(tx, u.ID, folder, "", "", sanitizeName(f.Name), f.Size, false, privacy{StripMetadata: u.StripMetadata})
 		if err != nil {
 			return err
+		}
+		if token != "" {
+			if _, err := tx.Exec("UPDATE uploads SET transfer=? WHERE id=?", token, s.ID); err != nil {
+				return err
+			}
 		}
 		slots = append(slots, s)
 	}
@@ -136,7 +159,7 @@ func (a *App) handleInitUpload(w http.ResponseWriter, r *http.Request, u *User) 
 		detail["name"] = sanitizeName(body.Files[0].Name)
 	}
 	a.logEvent(r, Event{Actor: u.ID, Kind: "upload", Target: dest, Detail: detail})
-	return writeJSON(w, 200, map[string]any{"uploads": slots, "chunk_size": a.settings().ChunkSize})
+	return writeJSON(w, 200, map[string]any{"transfer": token, "uploads": slots, "chunk_size": a.settings().ChunkSize})
 }
 
 func (a *App) mkdirAll(q querier, userID, dir string, cache map[string]string) (string, error) {
@@ -170,8 +193,8 @@ func (a *App) lockUpload(id string) func() {
 
 func (a *App) loadUpload(id, token string) (*uploadRow, error) {
 	u := &uploadRow{}
-	err := a.db.QueryRow(`SELECT id, token_hash, user_id, COALESCE(folder_id,''), COALESCE(drop_id,''), COALESCE(submission_id,''), name, size, received, strip_metadata
-		FROM uploads WHERE id=?`, id).Scan(&u.ID, &u.TokenHash, &u.UserID, &u.FolderID, &u.DropID, &u.SubmissionID, &u.Name, &u.Size, &u.Received, &u.StripMetadata)
+	err := a.db.QueryRow(`SELECT id, token_hash, user_id, COALESCE(folder_id,''), COALESCE(drop_id,''), COALESCE(submission_id,''), name, size, received, strip_metadata, public_upload
+		FROM uploads WHERE id=?`, id).Scan(&u.ID, &u.TokenHash, &u.UserID, &u.FolderID, &u.DropID, &u.SubmissionID, &u.Name, &u.Size, &u.Received, &u.StripMetadata, &u.Public)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !tokenMatches(token, u.TokenHash)) {
 		return nil, errf(404, "upload not found or expired")
 	}
@@ -194,6 +217,13 @@ func (a *App) handleChunk(w http.ResponseWriter, r *http.Request) error {
 	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 	if err != nil || offset != up.Received {
 		return &apiError{Code: 409, Msg: "offset mismatch", Data: map[string]any{"received": up.Received}}
+	}
+	// Retrying a failed scan must preserve the final partial segment.
+	if offset > 0 && offset == up.Size {
+		if n, _ := r.Body.Read(make([]byte, 1)); n != 0 {
+			return errf(413, "chunk too large")
+		}
+		return a.finishUpload(w, up)
 	}
 	remaining := up.Size - up.Received
 	limit := min(remaining, a.settings().ChunkSize)
@@ -239,6 +269,15 @@ func (a *App) handleChunk(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	fh.Close()
+	return a.finishUpload(w, up)
+}
+
+func (a *App) finishUpload(w http.ResponseWriter, up *uploadRow) error {
+	if addr := os.Getenv("TOSSR_CLAMAV"); up.Public && addr != "" {
+		if err := a.scanPublic(addr, up); err != nil {
+			return err
+		}
+	}
 	f, err := a.finalizeUpload(up)
 	if err != nil {
 		return err
@@ -294,6 +333,13 @@ func (a *App) finalizeUpload(up *uploadRow) (*File, error) {
 	}
 	defer tx.Rollback()
 
+	var valid bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM uploads WHERE id=? AND (transfer IS NULL OR transfer IN (SELECT token FROM transfers WHERE expires>?)))", up.ID, now()).Scan(&valid); err != nil {
+		return nil, err
+	}
+	if !valid {
+		return nil, errf(410, "upload expired")
+	}
 	folder := up.FolderID
 	if folder == "" && up.DropID != "" {
 		// destination folder was removed while uploading; recreate it
@@ -312,9 +358,14 @@ func (a *App) finalizeUpload(up *uploadRow) (*File, error) {
 	}
 	f := &File{ID: newID(), UserID: up.UserID, FolderID: folder, Name: name, Size: up.Size, Mime: mt,
 		DropID: up.DropID, SubmissionID: up.SubmissionID, CreatedAt: now()}
-	if _, err := tx.Exec(`INSERT INTO files(id, user_id, folder_id, name, size, mime, drop_id, submission_id, created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-		f.ID, f.UserID, nullable(f.FolderID), f.Name, f.Size, f.Mime, nullable(f.DropID), nullable(f.SubmissionID), f.CreatedAt); err != nil {
+	if _, err := tx.Exec(`INSERT INTO files(id, user_id, folder_id, name, size, mime, drop_id, submission_id, created_at,transfer) VALUES(?,?,?,?,?,?,?,?,?,(SELECT transfer FROM uploads WHERE id=?))`,
+		f.ID, f.UserID, nullable(f.FolderID), f.Name, f.Size, f.Mime, nullable(f.DropID), nullable(f.SubmissionID), f.CreatedAt, up.ID); err != nil {
 		return nil, err
+	}
+	if up.DropID != "" && ownerActive(tx, up.UserID, "organize") {
+		if _, err := tx.Exec("INSERT INTO file_tags(file_id,tag_id) SELECT ?,tag_id FROM drop_tags WHERE drop_id=?", f.ID, up.DropID); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := tx.Exec(`DELETE FROM uploads WHERE id=?`, up.ID); err != nil {
 		return nil, err

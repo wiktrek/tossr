@@ -7,7 +7,7 @@ import { api } from '@/lib/api';
 import { fmtSize } from '@/lib/format';
 import { queries, queryClient } from '@/lib/query';
 import { Link, navigate } from '@/lib/router';
-import { displayName, setUser, useAppState } from '@/lib/store';
+import { can, displayName, setUser, useAppState } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import { Meter } from './common';
 import { MenuButton } from './menu';
@@ -141,6 +141,8 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
         <nav className="flex flex-col max-lg:flex-row max-lg:gap-0.5">
           <NavItem href="/" icon={Folder} label="Files" active={on('/')} />
           <NavItem href="/drops" icon={Inbox} label="Drops" active={on('/drops')} />
+          {can("upload") && can("share") && can("delete") && <NavItem href="/send" icon={ArrowUpCircle} label="Quick Send" active={on("/send")} />}
+          <NavItem href="/devices" icon={Monitor} label="Devices" active={on("/devices")} />
           <NavItem href="/shares" icon={LinkIcon} label="Shared links" active={on('/shares')} />
           <NavItem href="/incoming" icon={Users} label="Shared with me" active={on('/incoming')} />
           <SmartFolders path={path} />

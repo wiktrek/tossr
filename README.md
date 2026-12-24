@@ -199,3 +199,19 @@ Delivery is best effort. The bell lists recent account events. Read state and la
 ### Transfers
 
 Settings → Upload recovery opts into saving pending signed-in uploads, including original file data and upload tokens, in IndexedDB. Reopen the app with the same account and browser profile to resume. Browser storage limits, clearing site data or expired upload slots can prevent recovery. Public uploads use the existing in-page retry flow. Parallel transfer limits are per client IP. The hourly cleanup task expires inactive slots after 168 hours by default. Image thumbnails are queued in the background.
+
+### Public upload scanning
+
+Set `TOSSR_CLAMAV=clamd:3310` to scan Drops and writable share uploads before publishing. Use a private network because clamd receives plaintext. Match its stream and scan limits to your upload limits. Scanner errors block completion. Leave unset to disable.
+
+### Quick Send
+
+Drop files on /send to copy a direct download link. One-time links are consumed by the first GET, including link scanners. Files remain in Files until hourly cleanup, even if renamed or moved. Links expire after one or 24 hours from upload start.
+
+### Devices
+
+Open Devices on both browsers. Deliveries use one-hour, single-download transfers through the server. Clipboard text arrives as clipboard.txt. The QR link grants receive-only access for ten minutes to anyone who scans it. Keep the receiver page open.
+
+### Drop review
+
+Set a display brand and choose tags for incoming files. Senders can save a private receipt link after upload. Approving or rejecting a completed submission updates its receipt and keeps the files. Use Delete with files to remove them.

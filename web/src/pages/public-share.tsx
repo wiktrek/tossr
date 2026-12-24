@@ -113,7 +113,7 @@ export function PublicSharePage({ token }: { token: string }) {
         {!info.limited && single && ['pdf','text'].includes(previewKind(single) || '') && <Button className="mt-4" onClick={() => previewDialog(single, fileUrl(single), info.watermark)}><Eye /> Preview document</Button>}
         <div className="mt-[18px] flex flex-col gap-3">
           {single ? (
-            <>{actions(single)}{info.rights.download && <a className={BIG_BUTTON} href={fileUrl(single)}><Download />{`Download · ${fmtSize(single.size)}`}</a>}</>
+            <>{actions(single)}{!info.limited && previewKind(single) === "zip" && <Button onClick={() => previewDialog(single, fileUrl(single))}>View ZIP contents</Button>}{info.rights.download && <a className={BIG_BUTTON} href={fileUrl(single)}><Download />{`Download · ${fmtSize(single.size)}`}</a>}</>
           ) : (
             <>
               {info.rights.download && info.files.length > 1 ? <a className={BIG_BUTTON} href={`/api/p/shares/${t}/zip${q}`}><Download />{`Download all as zip · ${fmtSize(info.total_size)}`}</a> : null}

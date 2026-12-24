@@ -201,14 +201,14 @@ func (w *davWriter) commit(size int64) error {
 		}
 	}
 	// look again: another client may have created or removed the file meanwhile
-	old, err := scanFile(tx.QueryRow(`SELECT `+fileCols+` FROM files WHERE user_id=? AND folder_id IS ? AND name=?`, uid, nullable(w.folder), w.name))
+	old, err := scanFile(tx.QueryRow(`SELECT `+fileCols+` FROM files WHERE user_id=? AND folder_id IS ? AND name=? AND transfer IS NULL`, uid, nullable(w.folder), w.name))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		old = nil
 		if taken, err := nameTaken(tx, uid, w.folder, w.name); err != nil {
 			return err
 		} else if taken {
-			return os.ErrExist // a folder took the name
+			return os.ErrExist // a folder or temporary transfer owns the name
 		}
 		if w.old != nil {
 			w.id = newID()

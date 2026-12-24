@@ -482,7 +482,7 @@ func (a *App) handlePublicShareUpload(w http.ResponseWriter, r *http.Request) er
 				return errf(403, "folder is private")
 			}
 		}
-		slot, err := a.createUploadSlot(tx, s.UserID, folder, "", "", sanitizeName(f.Name), f.Size, s.privacy)
+		slot, err := a.createUploadSlot(tx, s.UserID, folder, "", "", sanitizeName(f.Name), f.Size, true, s.privacy)
 		if err != nil {
 			return err
 		}
@@ -561,7 +561,7 @@ func (a *App) handlePublicShareFile(w http.ResponseWriter, r *http.Request) erro
 			if !s.effective.View {
 				return errNotFound
 			}
-			if _, previewable := inlineSafe(f.Mime); !inline || !previewable {
+			if _, previewable := inlineSafe(f.Mime); !inline || (!previewable && r.URL.Query().Get("archive") != "1") {
 				if !s.effective.Download {
 					return errf(403, "download not permitted")
 				}

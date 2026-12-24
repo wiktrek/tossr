@@ -44,7 +44,7 @@ func (a *App) handlePublicDrop(w http.ResponseWriter, r *http.Request) error {
 	var owner string
 	_ = a.db.QueryRow(`SELECT username FROM users WHERE id=?`, d.UserID).Scan(&owner)
 	resp := map[string]any{
-		"title": d.Title, "owner": owner, "closed": d.closedReason(),
+		"brand": d.Brand, "title": d.Title, "owner": owner, "closed": d.closedReason(),
 		"password_required": d.HasPassword, "chunk_size": a.settings().ChunkSize, "parallel_uploads": a.settings().ParallelUploads,
 	}
 	if d.closedReason() == "" {
@@ -201,7 +201,7 @@ func (a *App) handleCreateSubmission(w http.ResponseWriter, r *http.Request) err
 	}
 	slots := make([]*uploadSlot, 0, len(body.Files))
 	for _, f := range body.Files {
-		s, err := a.createUploadSlot(tx, d.UserID, dest, d.ID, subID, sanitizeName(f.Name), f.Size, d.privacy)
+		s, err := a.createUploadSlot(tx, d.UserID, dest, d.ID, subID, sanitizeName(f.Name), f.Size, true, d.privacy)
 		if err != nil {
 			return err
 		}
@@ -265,4 +265,15 @@ func (a *App) submissionReceived(r *http.Request, subID string) {
 
 func detectMimeByName(name string) string {
 	return detectMime(nil, name)
+}
+
+func (a *App) receipt(w http.ResponseWriter, r *http.Request) error {
+	var hash, decision string
+	var count int
+	err := a.db.QueryRow("SELECT token_hash,decision,file_count FROM submissions WHERE id=? AND status='complete'", r.PathValue("id")).Scan(&hash, &decision, &count)
+	if err != nil || !tokenMatches(r.Header.Get("X-Submission-Token"), hash) {
+		return errNotFound
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return writeJSON(w, 200, map[string]any{"decision": decision, "files": count})
 }
