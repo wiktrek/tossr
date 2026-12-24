@@ -87,6 +87,7 @@ func (a *App) handleDAV(w http.ResponseWriter, r *http.Request) {
 	}
 	if u == nil {
 		if login, _, ok := r.BasicAuth(); ok {
+			a.failedIP(r)
 			a.loginRL.allow("dav:" + ip)
 			var owner string // so the account holder sees it in their own log
 			_ = a.db.QueryRow(`SELECT id FROM users WHERE username=? OR (email<>'' AND email=? COLLATE NOCASE) LIMIT 1`, login, login).Scan(&owner)
@@ -95,6 +96,10 @@ func (a *App) handleDAV(w http.ResponseWriter, r *http.Request) {
 		realm := strings.NewReplacer(`"`, "", `\`, "").Replace(a.settings().AppName)
 		w.Header().Set("WWW-Authenticate", `Basic realm="`+realm+`", charset="UTF-8"`)
 		davError(w, http.StatusUnauthorized, "sign in with your username and an app password from Settings")
+		return
+	}
+	if a.settings().RequireMFA && !u.TOTPEnabled {
+		davError(w, 403, "set up two-factor sign-in")
 		return
 	}
 	if !u.can("webdav") {

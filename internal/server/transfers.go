@@ -52,7 +52,9 @@ func (a *App) expireTransfers() {
 		return
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query("SELECT id FROM files WHERE transfer IN (SELECT token FROM transfers WHERE expires<=?)", cutoff)
+	rows, err := tx.Query(`WITH expired AS (SELECT token FROM transfers WHERE expires<=?)
+        SELECT id FROM files WHERE transfer IN expired
+        UNION ALL SELECT item FROM bin_sources WHERE transfer IN expired`, cutoff)
 	if err != nil {
 		log.Print(err)
 		return
@@ -67,6 +69,11 @@ func (a *App) expireTransfers() {
 		ids = append(ids, id)
 	}
 	if rows.Err() != nil {
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM bin WHERE id IN (SELECT item FROM bin_sources WHERE transfer IN
+        (SELECT token FROM transfers WHERE expires<=?))`, cutoff); err != nil {
+		log.Print(err)
 		return
 	}
 	if _, err := tx.Exec("DELETE FROM transfers WHERE expires<=?", cutoff); err != nil {

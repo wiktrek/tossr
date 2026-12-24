@@ -5,7 +5,7 @@
 Self-hosted file storage. Keep your files in one place, share them with links, and let people send you files without an account.
 - **Files**: folders, tags, previews, thumbnails, search, zip download.
 - **Drops**: public upload pages (`/d/name`) with size, type, count and date limits, plus optional webhooks (ntfy, Discord, Slack, Gotify, JSON).
-- **Share links**: password, expiry, download limit, QR code. Folder links can also accept uploads.
+- **Share links**: custom title and message, password, preset or exact expiry, download limit, QR code. Edit settings without changing the URL or resetting downloads. Folder links can also accept uploads.
 - **Sign-in**: two-factor codes, single sign-on (OpenID Connect), and one-time codes to sign in on another device.
 - **WebDAV**, **roles and quotas**, **backups**, **activity log**.
 - **Encrypted at rest** (AES-256-GCM). It runs as a single binary with SQLite and needs no other services.
@@ -37,6 +37,18 @@ TOSSR_DOMAIN=files.example.com ./tossr  # public server with automatic HTTPS
 ```
 
 There is a systemd unit in [`contrib/tossr.service`](contrib/tossr.service). If you already run a reverse proxy, use [`contrib/Caddyfile`](contrib/Caddyfile) and set `TOSSR_TRUST_PROXY=true`.
+
+## File tools
+
+Open **File tools** on the Files page to see favorites, pinned folders, recent files, storage usage and the recycle bin. The file and folder menus include the corresponding favorite and pin actions. File descriptions and comments are private to the owner.
+
+- Files and folders deleted through Files or WebDAV stay in the recycle bin for 30 days by default. **Set retention** accepts 1–3650 days or 0 to disable expiry. Hourly cleanup uses the current setting, including for previously deleted items. Recycled files count toward quota until purged.
+- Restore returns an item to its original folder or to the root if that folder is gone. Conflicting names receive a suffix. Restore preserves existing tags but does not reactivate deleted share links.
+- **Duplicates** compares SHA-256 hashes of equal-sized files in your account. Review each path before recycling a copy. Purge it to reclaim space immediately.
+- **Search contents** scans text, Markdown, JSON and XML files for a case-insensitive phrase. Both content search and duplicate detection read encrypted storage on demand, so large libraries can take longer.
+- **Largest folders** includes nested files. Administrators can also compare user totals, including recycled files.
+- Select multiple items and choose **Bulk rename**. For example, `Trip-{n}{ext}` numbers files from 1 and preserves extensions. Use `{name}` for the original base name. Changes run sequentially and stop on error.
+- Choose **Browse ZIP** from a ZIP file’s menu to list entries and download individual files.
 
 ## Configuration
 
@@ -141,6 +153,52 @@ make web-dev       # UI with hot reload on :5173, proxying /api to :8080
 ## Versions
 
 The version is in `internal/version/version.go`. Change it with `scripts/set-version.sh X.Y.Z` (add `--tag` to commit and tag it). Admins see a notice when `main` on GitHub has a newer version.
+
+### Managing shared files
+
+- Open **Share** on a file to see its owner, direct links and access through parent folders. Anyone with a public link can pass it on, so individual visitors cannot be listed.
+- Choose **One-time download** under Options for a single transfer. Limited links send the whole file, disable full previews and count a ZIP as one download. An interrupted transfer still uses a slot.
+- Edit a file link and search for another file in your library to replace its target. The URL, restrictions and counters stay with that link. Other links and the original file stay unchanged.
+- Set a bandwidth limit in KiB/s shared across simultaneous transfers on that server. Blank or zero means unlimited.
+- The optional watermark overlays PDF and text previews in the web interface. It can be removed by the viewer and does not change original files.
+- Expand a link’s download count in **Shared links** for the past 30 UTC days. Daily totals start when the feature is installed and remain available even with activity logging off. Deleting the link removes its history.
+
+### Restricting shared links
+
+Use Roles to control account features. For a file or folder, choose **Selected accounts only** in the share dialog and enter up to 50 usernames. Recipients can open the link from **Shared with me** after signing in. The owner retains access. Passwords and expiry still apply.
+
+Restrictions apply per link. Check **Shared links** for other links to the same files or parent folders. Existing links remain unchanged. Removing a recipient blocks future requests but cannot recall downloaded copies or cancel upload slots already issued.
+
+### Security and access management
+
+- **Settings → Devices** shows active sessions. Sign out a single device or all other devices. WebDAV app passwords are managed separately.
+- A security banner checks every 30 seconds while the app is open. It alerts on three or more recorded failures of one kind for an account within ten minutes. It covers sign-in, WebDAV sign-in, denied share access and incorrect share passwords. Administrators see alerts across accounts. Review **Activity → Security failures** for details.
+- **Activity** filters by category, username, target, IP and inclusive local dates. **Export JSON** downloads every matching retained event in the current account or administrator view. Protect exports because they can contain usernames, file names and IP addresses.
+- **Administration → Public links** lists active public shares, including password-protected links. Expand a folder to see the files exposed by that link. A file can appear under more than one link.
+- **Revoke all public links** asks for confirmation, then permanently removes all public shares, including expired shares, and disables all enabled drops. Re-enabling a drop restores its existing URL. Account-only links, stored files and previously issued upload slots remain intact. Users with sharing permission can create new links afterwards.
+
+### Teams and inherited access
+
+Administrators manage membership in **Administration → Teams**. Enter usernames or @team names when sharing. Direct grants override team membership. Multiple team grants combine. View allows previews, which can expose original bytes even without a download button. Edit permits renaming shared files. Delete moves a file to the owner's bin. Invite viewers adds a view-only account to the same link. Upload requires an upload-enabled folder link. Account roles also constrain changes.
+
+Use **Inherited access** in an item's menu to exclude it and its descendants from parent links. Direct links remain independent. Check the public inventory for other routes to a file.
+
+### Authentication and notifications
+
+Configure an HTTPS public URL before registering a discoverable passkey in Settings. Registration requires the current password and browser support for WebAuthn JSON methods. Trusted devices suppress new-device alerts for 90 days without bypassing MFA. Set up an authenticator before enforcing enrollment in **Administration → Server settings**. Enrollment signs out other sessions. Idle timeout zero disables inactivity expiry.
+
+IP rules accept addresses and CIDRs. Country rules require TOSSR_TRUST_PROXY=true and a proxy that overwrites X-Tossr-Country with a two-letter code from a trusted geolocation source. Prevent direct access to the backend. Missing country headers deny access when a country policy is configured. Ten counted authentication failures from an address trigger a temporary block for the remainder of the ten-minute window. Counters are process-local.
+
+Optional server-wide security notifications use these environment variables. Keep endpoint URLs and credentials secret.
+
+- TOSSR_ALERT_WEBHOOK for JSON and TOSSR_ALERT_DISCORD for a Discord webhook.
+- TOSSR_ALERT_TO, TOSSR_SMTP_ADDR (host:465, implicit TLS), TOSSR_SMTP_FROM and optionally TOSSR_SMTP_USER and TOSSR_SMTP_PASSWORD for mail.
+
+Delivery is best effort. The bell lists recent account events. Read state and language are local to the browser. Ctrl+K or Cmd+K opens navigation and the English/Polish language selector. Polish covers navigation and common file actions. Install the app from a supported browser over HTTPS. Offline file access is disabled.
+
+### Transfers
+
+Settings → Upload recovery opts into saving pending signed-in uploads, including original file data and upload tokens, in IndexedDB. Reopen the app with the same account and browser profile to resume. Browser storage limits, clearing site data or expired upload slots can prevent recovery. Public uploads use the existing in-page retry flow. Parallel transfer limits are per client IP. The hourly cleanup task expires inactive slots after 168 hours by default. Image thumbnails are queued in the background.
 
 ### Public upload scanning
 

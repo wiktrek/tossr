@@ -125,8 +125,27 @@ func (a *App) handleTOTPEnable(w http.ResponseWriter, r *http.Request, u *User) 
 		return errf(400, "that code doesn't match; check the time on your phone and try the next code")
 	}
 	plain, hashed := newRecoveryCodes()
-	if _, err := a.db.Exec(`UPDATE users SET totp_secret=totp_pending, totp_pending='', totp_last=?, recovery_codes=? WHERE id=?`,
-		step, hashed, u.ID); err != nil {
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE users SET totp_secret=totp_pending,totp_pending='',totp_last=?,recovery_codes=? WHERE id=? AND totp_pending=?`, step, hashed, u.ID, pending)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return errf(409, "setup changed, start again")
+	}
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		if _, err = tx.Exec("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", u.ID, hashToken(c.Value)); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE sessions SET pending=0 WHERE token_hash=?", hashToken(c.Value)); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
 		return err
 	}
 	a.logEvent(r, Event{Actor: u.ID, Kind: "totp_enabled"})
@@ -150,6 +169,9 @@ func (a *App) confirmPassword(u *User, password string) error {
 
 // POST /api/me/totp/disable {password}
 func (a *App) handleTOTPDisable(w http.ResponseWriter, r *http.Request, u *User) error {
+	if a.settings().RequireMFA {
+		return errf(403, "two-factor sign-in is required")
+	}
 	var body struct {
 		Password string `json:"password"`
 	}

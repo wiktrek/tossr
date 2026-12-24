@@ -7,11 +7,18 @@ export function fmtSize(n: number | null | undefined): string {
   return `${n >= 100 ? Math.round(n) : n.toFixed(1).replace(/\.0$/, '')} ${u[i]}`;
 }
 
+const dateOptions = { year: 'numeric', month: 'short', day: 'numeric' } as const;
+let dateOnly: Intl.DateTimeFormat | undefined;
+let dateTime: Intl.DateTimeFormat | undefined;
+
 export function fmtDate(ts: number | null | undefined, withTime = true): string {
   if (!ts) return '';
-  const opts: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' };
-  if (withTime) Object.assign(opts, { hour: '2-digit', minute: '2-digit' });
-  return new Date(ts * 1000).toLocaleString(undefined, opts);
+  const date = new Date(ts * 1000);
+  if (Number.isNaN(date.getTime())) return date.toString();
+  const formatter = withTime
+    ? (dateTime ??= new Intl.DateTimeFormat(undefined, { ...dateOptions, hour: '2-digit', minute: '2-digit' }))
+    : (dateOnly ??= new Intl.DateTimeFormat(undefined, dateOptions));
+  return formatter.format(date);
 }
 
 export function timeAgo(ts: number): string {

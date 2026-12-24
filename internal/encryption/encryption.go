@@ -82,11 +82,28 @@ func LoadMasterKey(path string) (key Key, inData bool, err error) {
 	if _, err := rand.Read(k); err != nil {
 		return nil, true, err
 	}
-	if err := os.WriteFile(path, k, 0o600); err != nil {
+	if err := createMasterKey(path, k); err != nil {
 		return nil, true, err
 	}
 	log.Printf("generated encryption key at %s — back it up; without it stored files can't be decrypted", path)
 	return k, true, nil
+}
+
+// A second startup must never overwrite a key created after our initial read.
+func createMasterKey(path string, key Key) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(key)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
 }
 
 // NewKeyText returns a fresh encryption key, base64 encoded.
@@ -156,11 +173,16 @@ func (k Key) Resume(f *os.File) (cipher.AEAD, error) {
 // trailing partial segment is discarded, so the caller resumes from the
 // returned offset.
 func EncryptStream(f *os.File, aead cipher.AEAD, off, end, fileSize int64, r io.Reader) (int64, error) {
-	buf := make([]byte, SegSize)
-	out := make([]byte, 0, SegSize+TagSize)
+	if off < 0 || end < off || end > fileSize || (off < end && off%SegSize != 0) {
+		return off, errors.New("invalid encryption range")
+	}
+	buf := make([]byte, min(int64(SegSize), fileSize-off)+TagSize)
 	aad := AAD(fileSize)
 	for off < end {
 		want := min(int64(SegSize), fileSize-off)
+		if want > end-off {
+			break
+		}
 		n, err := io.ReadFull(r, buf[:want])
 		if int64(n) < want {
 			if err == io.EOF || err == io.ErrUnexpectedEOF {
@@ -168,7 +190,7 @@ func EncryptStream(f *os.File, aead cipher.AEAD, off, end, fileSize int64, r io.
 			}
 			return off, err
 		}
-		out = aead.Seal(out[:0], Nonce(off/SegSize), buf[:n], aad)
+		out := aead.Seal(buf[:0], Nonce(off/SegSize), buf[:n], aad)
 		if _, err := f.WriteAt(out, Offset(off)); err != nil {
 			return off, err
 		}
@@ -206,7 +228,7 @@ func (k Key) Open(path string, size int64) (*Reader, error) {
 // NewReader reads size plaintext bytes from f, whose segments were sealed for
 // a file of aadSize bytes (normally the same as size).
 func NewReader(f *os.File, aead cipher.AEAD, size, aadSize int64) *Reader {
-	return &Reader{f: f, aead: aead, size: size, cur: -1, ct: make([]byte, SegSize+TagSize), aadSize: AAD(aadSize)}
+	return &Reader{f: f, aead: aead, size: size, cur: -1, ct: make([]byte, max(0, min(int64(SegSize), size))+TagSize), aadSize: AAD(aadSize)}
 }
 
 func (d *Reader) Read(p []byte) (int, error) {
@@ -215,11 +237,13 @@ func (d *Reader) Read(p []byte) (int, error) {
 	}
 	idx := d.pos / SegSize
 	if idx != d.cur {
+		// Reading ciphertext overwrites the cached plaintext, even on failure.
+		d.cur = -1
 		n := min(int64(SegSize), d.size-idx*SegSize) + TagSize
 		if _, err := d.f.ReadAt(d.ct[:n], Offset(idx*SegSize)); err != nil {
 			return 0, ErrCorrupt
 		}
-		plain, err := d.aead.Open(d.plain[:0], Nonce(idx), d.ct[:n], d.aadSize)
+		plain, err := d.aead.Open(d.ct[:0], Nonce(idx), d.ct[:n], d.aadSize)
 		if err != nil {
 			return 0, ErrCorrupt
 		}

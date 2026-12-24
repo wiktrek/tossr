@@ -24,7 +24,7 @@ type adminUser struct {
 
 func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request, _ *User) error {
 	rows, err := a.db.Query(`SELECT `+userCols+`,
-		COALESCE((SELECT SUM(size) FROM files WHERE user_id=u.id),0),
+		COALESCE((SELECT SUM(size) FROM files WHERE user_id=u.id),0) + COALESCE((SELECT SUM(size) FROM bin WHERE user_id=u.id),0),
 		(SELECT COUNT(*) FROM files WHERE user_id=u.id),
 		(SELECT COUNT(*) FROM drops WHERE user_id=u.id),
 		(SELECT COUNT(*) FROM shares WHERE user_id=u.id),
@@ -249,7 +249,7 @@ func (a *App) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request, me *
 			return errf(400, "you can't delete the last active admin")
 		}
 	}
-	rows, err := a.db.Query(`SELECT id FROM files WHERE user_id=?`, id)
+	rows, err := a.db.Query(`SELECT id FROM files WHERE user_id=?1 UNION ALL SELECT id FROM bin WHERE user_id=?1 AND size IS NOT NULL`, id)
 	if err != nil {
 		return err
 	}
@@ -293,14 +293,20 @@ func (a *App) cleanup() {
 			log.Printf("cleanup: %v", err)
 		}
 	}
+	exec(`DELETE FROM bin WHERE EXISTS(SELECT 1 FROM users WHERE id=bin.user_id AND trash_days>0 AND deleted<=?-86400*trash_days)`, now())
+	for _, table := range []string{"notes", "comments"} {
+		exec("DELETE FROM " + table + " WHERE item NOT IN (SELECT id FROM files UNION SELECT id FROM folders UNION SELECT id FROM bin)")
+	}
 	exec("DELETE FROM devices WHERE expires<=?", now())
 	exec(`DELETE FROM sessions WHERE expires_at < ?`, now())
 	exec(`DELETE FROM login_codes WHERE expires_at < ?`, now())
 	exec(`DELETE FROM events WHERE at < ?`, a.settings().activityCutoff(time.Now()))
-	exec(`DELETE FROM uploads WHERE created_at < ?`, day-6*24*3600) // abandoned for a week
+	exec(`DELETE FROM uploads WHERE max(touched,created_at) < ?`, now()-int64(a.settings().UploadHours)*3600)
+	exec("DELETE FROM trusted_devices WHERE expires<=?", now())
+	exec("DELETE FROM ceremonies WHERE expires<=?", now())
 	// empty, abandoned drop submissions free up their slot (and their empty folder)
 	rows, err := a.db.Query(`SELECT id, COALESCE(folder_id,'') FROM submissions WHERE file_count=0 AND created_at < ?
-		AND NOT EXISTS (SELECT 1 FROM uploads WHERE submission_id=submissions.id AND created_at >= ?)`, day, day)
+		AND NOT EXISTS (SELECT 1 FROM uploads WHERE submission_id=submissions.id)`, day)
 	if err == nil {
 		type pair struct{ id, folder string }
 		var stale []pair
@@ -321,7 +327,7 @@ func (a *App) cleanup() {
 	}
 	// uploads whose sender closed the page before finishing still get announced
 	if rows, err := a.db.Query(`SELECT id FROM submissions WHERE notified=0 AND file_count>0 AND created_at < ?
-		AND NOT EXISTS (SELECT 1 FROM uploads WHERE submission_id=submissions.id AND created_at >= ?)`, now()-3600, now()-3600); err == nil {
+		AND NOT EXISTS (SELECT 1 FROM uploads WHERE submission_id=submissions.id AND max(touched,created_at) >= ?)`, now()-3600, now()-3600); err == nil {
 		var ids []string
 		for rows.Next() {
 			var id string
@@ -361,7 +367,7 @@ func (a *App) cleanup() {
 	}
 	// an unmounted share looks empty, a half-mounted one may look partial
 	if a.stor.available.Load() {
-		const knownFile = `SELECT EXISTS(SELECT 1 FROM files WHERE id=?)`
+		const knownFile = `SELECT EXISTS(SELECT 1 FROM files WHERE id=?1 UNION ALL SELECT 1 FROM bin WHERE id=?1)`
 		sweep(a.stor.filesDir(), knownFile)
 		sweep(a.stor.thumbsDir(), knownFile)
 		sweep(a.stor.tmpDir(), `SELECT EXISTS(SELECT 1 FROM uploads WHERE id=?)`)

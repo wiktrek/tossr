@@ -91,6 +91,7 @@ func (a *App) handleCodeLogin(w http.ResponseWriter, r *http.Request) error {
 		err = a.db.QueryRow(`SELECT disabled FROM users WHERE id=?`, userID).Scan(&disabled)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
+		a.failedIP(r)
 		a.loginRL.allow(rlKey)
 		return errf(401, "that code is wrong or has expired; get a new one on your other device")
 	}

@@ -1,3 +1,4 @@
+import { tr } from '@/lib/language';
 import { useQuery } from '@tanstack/react-query';
 import { Copy, KeyRound, LogIn, Monitor, MonitorSmartphone, Plus, type LucideIcon } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
@@ -6,7 +7,8 @@ import { QR } from '@/components/qr-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { confirmDialog, modal, openDialog, Modal, passwordPrompt } from '@/components/dialogs';
-import { THEMES, useTheme } from '@/components/shell';
+import { passkey } from '@/lib/passkey';
+import { logout, THEMES, useTheme } from '@/components/shell';
 import { api } from '@/lib/api';
 import { EXAMPLES, useExample } from '@/lib/examples';
 import { describeUA, fmtDate, fmtSize, plural, timeAgo } from '@/lib/format';
@@ -391,7 +393,7 @@ function VersionLine({ version, admin }: { version: string; admin: boolean }) {
 export function SettingsPage() {
   useTitle('Settings');
   const { user: u, version, sso } = useAppState();
-  const sessions = useQuery(queries.sessions());
+  const sessions = useQuery({ ...queries.sessions(), refetchInterval: 30000 });
   const identities = useQuery(queries.identities());
   // back from linking an account at a provider
   useEffect(() => {
@@ -403,20 +405,28 @@ export function SettingsPage() {
   const appPasswords = useQuery({ ...queries.appPasswords(), enabled: webdav });
   if (!u) return null;
 
+  async function revokeOthers() {
+    if (!await confirmDialog('Sign out all other devices?', 'This browser will stay signed in.', {label: 'Sign out'})) return;
+    try {
+      const result = await api<{revoked: number}>('DELETE', '/api/me/sessions');
+      toast(`Signed out ${plural(result.revoked, 'device')}`);
+      refresh(keys.sessions, ['activity']);
+    } catch (e) { fail(e); }
+  }
   async function revoke(s: Session) {
     try { await api('DELETE', `/api/me/sessions/${s.id}`); toast('Signed out'); refresh(keys.sessions); } catch (ex) { fail(ex); }
   }
 
   return (
     <>
-      <div className={pageHead}><h1>Settings</h1></div>
+      <div className={pageHead}><h1>{tr('Settings')}</h1></div>
       <div>
         <Section title="Account">
           <dl className={KV}>
             <dt>Username</dt><dd>{u.username}</dd>
             <dt>Role</dt><dd>{u.is_admin ? 'Administrator' : u.role || 'None'}</dd>
             <dt>Can</dt><dd>{permText(u.perms, u.is_admin)}</dd>
-            <dt>Storage</dt><dd>{u.quota ? `${fmtSize(u.used)} of ${fmtSize(u.quota)}` : `${fmtSize(u.used)}, no quota`}</dd>
+            <dt>{tr('Storage')}</dt><dd>{u.quota ? `${fmtSize(u.used)} of ${fmtSize(u.quota)}` : `${fmtSize(u.used)}, no quota`}</dd>
           </dl>
         </Section>
         <Section title="Profile" desc="Shown to people who use your drops."><ProfileForm u={u} /></Section>
@@ -436,7 +446,13 @@ export function SettingsPage() {
           </Section>
         ) : null}
         <Section title="Appearance"><ThemePicker /></Section>
+        <Section title="Passkeys and trusted devices"><DeviceSecurity /></Section>
+        <Section title="Upload recovery" desc="Keep local copies of pending uploads in this browser to resume after restarting. Use only on a private device.">
+          <label><input type="checkbox" defaultChecked={localStorage.getItem('resume:'+u.id)==='yes'} onChange={e=>localStorage.setItem('resume:'+u.id,e.target.checked?'yes':'no')} /> Resume uploads after restart</label>
+        </Section>
         <Section title="Devices">
+          {sessions.error && <p>{sessions.error.message}</p>}
+          {sessions.data?.some(s => !s.current) && <div><Button onClick={revokeOthers}>Sign out all other devices</Button></div>}
           <div className="-mt-2.5">{(sessions.data || []).map((s) => <SessionRow key={s.id} s={s} onRevoke={revoke} />)}</div>
           <div><Button type="button" onClick={loginCodeDialog}><MonitorSmartphone />Sign in on another device</Button></div>
         </Section>
@@ -444,4 +460,46 @@ export function SettingsPage() {
       </div>
     </>
   );
+}
+
+export function FactorGate({mode}:{mode:string}) {
+  const [code,setCode]=useState('');
+  return <div className="mx-auto mt-20 grid max-w-sm gap-4 p-5">
+    <h1>Two-factor sign-in required</h1>
+    {mode==='setup' ? <Button onClick={totpSetupDialog}>Set up authenticator</Button> :
+      <form className="grid gap-3" onSubmit={async e=>{
+        e.preventDefault();
+        try {await api('POST','/api/me/verify',{code}); await loadStatus();} catch(err){fail(err);}
+      }}>
+        <Input autoComplete="one-time-code" placeholder="Authenticator or recovery code" value={code} onChange={e=>setCode(e.target.value)} />
+        <Button type="submit">Verify</Button>
+      </form>}
+    <Button onClick={logout}>Sign out</Button>
+  </div>;
+}
+
+function DeviceSecurity(){
+  const trust=useQuery({queryKey:['trust'],queryFn:()=>api<boolean>('GET','/api/me/trust')});
+  async function change(method:string){
+    try {await api(method,'/api/me/trust');await trust.refetch();toast('Trusted devices updated');}catch(e){fail(e);}
+  }
+  async function register(){
+    const pw=await passwordPrompt('Add a passkey','Confirm your password to register this device.','Continue');
+    if(!pw)return;
+    try {await passkey(pw);toast('Passkey added');}catch(e){fail(e);}
+  }
+  return <>
+    <div className="flex flex-wrap gap-2">
+      <Button onClick={register}>Add passkey</Button>
+      <Button onClick={async()=>{
+        if(!await confirmDialog('Remove all passkeys?','Your password and authenticator will still work.'))return;
+        try{await api('DELETE','/api/me/passkeys');toast('Passkeys removed');}catch(e){fail(e);}
+      }}>Remove all passkeys</Button>
+    </div>
+    <p>Trust suppresses new-device alerts for 90 days. Two-factor verification still applies.</p>
+    <div className="flex flex-wrap gap-2">
+      <Button disabled={trust.data} onClick={()=>change('POST')}>{trust.data?'Device trusted':'Trust this device'}</Button>
+      <Button onClick={()=>change('DELETE')}>Forget all devices</Button>
+    </div>
+  </>;
 }

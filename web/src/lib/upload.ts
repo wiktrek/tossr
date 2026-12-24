@@ -67,7 +67,7 @@ export async function pool<T>(items: T[], limit: number, fn: (item: T, idx: numb
 export async function filesFromDrop(dt: DataTransfer): Promise<PickedFile[]> {
   const out: PickedFile[] = [];
   const entries = [...dt.items].map((it) => it.webkitGetAsEntry?.()).filter((e): e is FileSystemEntry => !!e);
-  if (!entries.length) return [...dt.files].map((f) => ({ file: f, path: '' }));
+  if (!entries.length || (entries.length === dt.files.length && entries.every((entry) => entry.isFile))) return [...dt.files].map((f) => ({ file: f, path: '' }));
   const readAll = (reader: FileSystemDirectoryReader) => new Promise<FileSystemEntry[]>((res, rej) => {
     const all: FileSystemEntry[] = [];
     const next = () => reader.readEntries((batch) => { if (!batch.length) res(all); else { all.push(...batch); next(); } }, rej);

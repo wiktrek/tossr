@@ -257,7 +257,7 @@ func (a *App) handleChunk(w http.ResponseWriter, r *http.Request) error {
 		return errf(413, "chunk too large")
 	}
 	if end > offset {
-		if _, err := a.db.Exec(`UPDATE uploads SET received=? WHERE id=?`, end, up.ID); err != nil {
+		if _, err := a.db.Exec(`UPDATE uploads SET received=?,touched=? WHERE id=?`, end, now(), up.ID); err != nil {
 			return err
 		}
 		up.Received = end

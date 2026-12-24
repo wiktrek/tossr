@@ -188,7 +188,7 @@ func (a *App) listBackups() ([]backupFile, error) {
 // backupEstimate is roughly how many bytes a full backup and a database-only backup take.
 func (a *App) backupEstimate() (full, dbOnly int64) {
 	var files, n int64
-	_ = a.db.QueryRow(`SELECT COALESCE(SUM(size),0), COUNT(*) FROM files`).Scan(&files, &n)
+	_ = a.db.QueryRow(`SELECT COALESCE(SUM(size),0), COUNT(*) FROM (SELECT size FROM files UNION ALL SELECT size FROM bin WHERE size IS NOT NULL)`).Scan(&files, &n)
 	for _, f := range []string{"tossr.db", "tossr.db-wal"} {
 		if fi, err := os.Stat(filepath.Join(a.cfg.DataDir, f)); err == nil {
 			dbOnly += fi.Size()

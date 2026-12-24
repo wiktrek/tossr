@@ -158,31 +158,28 @@ func (fsys *davFS) RemoveAll(ctx context.Context, name string) error {
 		return err
 	}
 	via := map[string]any{"via": "WebDAV"}
-	switch {
-	case n.file != nil:
-		if _, err := fsys.a.db.Exec(`DELETE FROM files WHERE id=?`, n.file.ID); err != nil {
-			return err
-		}
-		fsys.a.removeBlobs([]string{n.file.ID})
-		fsys.a.logEvent(fsys.r, Event{Actor: fsys.u.ID, Kind: "file_deleted", Target: n.file.Name, Detail: via})
-	case n.folder != nil:
-		files, err := subtreeFiles(fsys.a.db, fsys.u.ID, n.folder.ID)
-		if err != nil {
-			return err
-		}
-		if _, err := fsys.a.db.Exec(`DELETE FROM folders WHERE id=?`, n.folder.ID); err != nil {
-			return err
-		}
-		ids := make([]string, len(files))
-		for i, f := range files {
-			ids[i] = f.ID
-		}
-		fsys.a.removeBlobs(ids)
-		via["files"] = len(ids)
-		fsys.a.logEvent(fsys.r, Event{Actor: fsys.u.ID, Kind: "folder_deleted", Target: n.folder.Name, Detail: via})
-	default:
-		return os.ErrPermission // the root
+	var id, target, kind string
+	if n.file != nil {
+		id, target, kind = n.file.ID, n.file.Name, "file_deleted"
+	} else if n.folder != nil {
+		id, target, kind = n.folder.ID, n.folder.Name, "folder_deleted"
+	} else {
+		return os.ErrPermission
 	}
+	tx, err := fsys.a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	count, err := recycle(tx, fsys.u.ID, id, n.folder != nil)
+	if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	via["files"] = count
+	fsys.a.logEvent(fsys.r, Event{Actor: fsys.u.ID, Kind: kind, Target: target, Detail: via})
 	return nil
 }
 

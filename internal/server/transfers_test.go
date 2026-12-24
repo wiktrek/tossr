@@ -64,10 +64,25 @@ func TestTransfer(t *testing.T) {
 			t.Fatal(w.Code, w.Body)
 		}
 	}
+	// Recycled Quick Send files must still expire.
+	if _, err := a.db.Exec("INSERT INTO files(id,user_id,name,size,created_at,transfer) VALUES('tempfile',?,'temp',1,1,?)", u.ID, result.Transfer); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := recycle(tx, u.ID, "tempfile", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 	a.db.Exec("UPDATE transfers SET expires=0")
 	a.expireTransfers()
 	var n int
-	if err := a.db.QueryRow("SELECT count(*) FROM files").Scan(&n); err != nil || n != 0 {
+	if err := a.db.QueryRow("SELECT (SELECT count(*) FROM files)+(SELECT count(*) FROM bin)").Scan(&n); err != nil || n != 0 {
 		t.Fatal(n, err)
 	}
 }

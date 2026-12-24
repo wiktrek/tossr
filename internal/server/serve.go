@@ -34,6 +34,10 @@ func inlineSafe(m string) (string, bool) {
 }
 
 func (a *App) serveFile(w http.ResponseWriter, r *http.Request, f *File, inline bool) error {
+	return a.serveCheckedFile(w, r, f, inline, nil)
+}
+
+func (a *App) serveCheckedFile(w http.ResponseWriter, r *http.Request, f *File, inline bool, beforeSend func() error) error {
 	if err := a.requireStorage(); err != nil {
 		return err
 	}
@@ -56,6 +60,11 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request, f *File, inline 
 		return errf(500, "file failed its integrity check (wrong encryption key or damaged data)")
 	}
 	_, _ = fh.Seek(0, io.SeekStart)
+	if beforeSend != nil {
+		if err := beforeSend(); err != nil {
+			return err
+		}
+	}
 	h := w.Header()
 	disp := "attachment"
 	ctype := "application/octet-stream"
@@ -70,9 +79,7 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request, f *File, inline 
 	if ctype != "application/pdf" {
 		h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox")
 	}
-	if h.Get("Cache-Control") == "" {
-		h.Set("Cache-Control", "private, max-age=3600")
-	}
+	h.Set("Cache-Control", "private, no-store")
 	http.ServeContent(w, r, "", time.Unix(f.CreatedAt, 0), fh)
 	return nil
 }

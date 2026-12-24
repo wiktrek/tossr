@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Brand, Field, useTitle } from '@/components/common';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { passkey } from '@/lib/passkey';
 import { logout } from '@/components/shell';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { loadStatus } from '@/lib/query';
@@ -140,6 +141,10 @@ export function AuthPage({ mode }: { mode: Mode }) {
             </a>
           </p>
         ) : null}
+        {mode === 'login' && step === 'creds' && <Button className="mt-3" block disabled={busy} onClick={async()=>{
+          setBusy(true);
+          try { await passkey(); await loadStatus(); navigate('/'); } catch(e) { setError(errorMessage(e)); } finally {setBusy(false);}
+        }}>Sign in with a passkey</Button>}
         {mode === 'login' && signup ? <p className="mt-4 text-sm text-fg-2">No account? <Link href="/signup">Sign up</Link></p> : null}
         {mode === 'signup' ? <p className="mt-4 text-sm text-fg-2">Have an account? <Link href="/login">Log in</Link></p> : null}
       </div>

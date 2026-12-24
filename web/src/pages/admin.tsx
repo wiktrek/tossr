@@ -17,6 +17,8 @@ import { baseURL, displayName, getState, setState } from '@/lib/store';
 import type { ActivityUnit, AdminUser, AdminUsersResponse, Perms, Role, RolesResponse, SecurityCheck, ServerSettings, Session, User } from '@/lib/types';
 import { actionsCell, card, clickableRow, grid2, hideSm, notice, numCell, pageHead, pageLoading, table } from '@/lib/styles';
 import { cn } from '@/lib/utils';
+import { Teams } from './teams';
+import { PublicInventory } from './access';
 import { ActivityView } from './activity';
 import { BackupsView } from './admin-backups';
 import { SSOView } from './admin-sso';
@@ -399,6 +401,8 @@ const ACTIVITY_MAX: Record<ActivityUnit, number> = { day: 3650, month: 120, year
 function ServerSettingsView({ st }: { st: ServerSettings }) {
   const [f, setF] = useState({
     app_name: st.app_name, signup: st.signup, base_url: st.base_url, default_quota: st.default_quota, max_file_size: st.max_file_size, chunk_size: st.chunk_size,
+    require_mfa: st.require_mfa, idle_minutes: st.idle_minutes, parallel_downloads: st.parallel_downloads, upload_hours: st.upload_hours,
+    ip_allow: st.ip_allow, ip_block: st.ip_block, country_allow: st.country_allow, country_block: st.country_block,
     parallel_uploads: String(st.parallel_uploads), session_days: String(st.session_days), activity_keep: String(st.activity_keep), activity_unit: st.activity_unit,
     default_role: roles().default_role,
   });
@@ -410,6 +414,8 @@ function ServerSettingsView({ st }: { st: ServerSettings }) {
     try {
       const saved = await api<ServerSettings>('PUT', '/api/admin/settings', {
         app_name: f.app_name.trim(), signup: f.signup, base_url: f.base_url.trim(), default_quota: f.default_quota, max_file_size: f.max_file_size,
+        require_mfa: f.require_mfa, idle_minutes: f.idle_minutes, parallel_downloads: f.parallel_downloads, upload_hours: f.upload_hours,
+        ip_allow: f.ip_allow, ip_block: f.ip_block, country_allow: f.country_allow, country_block: f.country_block,
         chunk_size: f.chunk_size || 8 << 20, parallel_uploads: +f.parallel_uploads || 3, session_days: +f.session_days || 30,
         activity_keep: +f.activity_keep || 90, activity_unit: f.activity_unit, default_role: f.default_role,
       });
@@ -421,10 +427,19 @@ function ServerSettingsView({ st }: { st: ServerSettings }) {
 
   return (
     <form onSubmit={submit}>
+      <Section title="Access policy" desc="Use comma-separated IP addresses or CIDRs. Country codes require a trusted proxy that overwrites X-Tossr-Country. Block rules take priority.">
+        <Check label="Require authenticator setup for all users" checked={f.require_mfa} onChange={set('require_mfa')} />
+        <div className={grid2}>
+          {([['ip_allow','Allowed IPs'],['ip_block','Blocked IPs'],['country_allow','Allowed countries'],['country_block','Blocked countries']] as const).map(([k,label])=><Field key={k} label={label}><Input value={f[k]} onChange={e=>set(k)(e.target.value)} /></Field>)}
+        </div>
+      </Section>
       <Section title="General" desc="Leave the public URL empty to use the browser’s address.">
         <Field label="App name"><Input value={f.app_name} maxLength={40} placeholder="tossr" onChange={(e) => set('app_name')(e.target.value)} /></Field>
         <Field label="Public URL"><Input value={f.base_url} placeholder={location.origin} onChange={(e) => set('base_url')(e.target.value)} /></Field>
         <div className={grid2}>
+          <Field label="Idle timeout in minutes (0 disables)"><Input type="number" min="0" value={f.idle_minutes} onChange={e=>set('idle_minutes')(+e.target.value)} /></Field>
+          <Field label="Parallel downloads per IP"><Input type="number" min="1" max="100" value={f.parallel_downloads} onChange={e=>set('parallel_downloads')(+e.target.value)} /></Field>
+          <Field label="Discard inactive uploads after (hours)"><Input type="number" min="1" max="2160" value={f.upload_hours} onChange={e=>set('upload_hours')(+e.target.value)} /></Field>
           <Field label="Login lasts (days)"><Input type="number" min="1" max="365" value={f.session_days} onChange={num('session_days')} /></Field>
           <Field label="Keep activity for">
             <div className="flex items-center gap-2">
@@ -459,7 +474,7 @@ function ServerSettingsView({ st }: { st: ServerSettings }) {
 
 // ---- page
 
-type Tab = 'users' | 'roles' | 'settings' | 'sso' | 'activity' | 'security' | 'backups';
+type Tab = 'users' | 'roles' | 'settings' | 'sso' | 'activity' | 'security' | 'teams' | 'public-links' | 'backups';
 
 function TabLink({ tab, current, href, icon: Ic, children }: { tab: Tab; current: Tab; href: string; icon: typeof Users; children: ReactNode }) {
   return (
@@ -510,6 +525,8 @@ export function AdminPage({ tab }: { tab: Tab }) {
     case 'settings': view = <ServerSettingsView key={JSON.stringify(data.settings)} st={data.settings} />; break;
     case 'roles': view = <RolesView data={rolesQ.data} />; break;
     case 'sso': view = <SSOView />; break;
+    case 'teams': view = <Teams />; break;
+    case 'public-links': view = <PublicInventory />; break;
     case 'activity': view = <ActivityView endpoint="/api/admin/activity" admin />; break;
     case 'security': view = <SecurityView checks={checks} />; break;
     case 'backups': view = <BackupsView />; break;
@@ -529,6 +546,8 @@ export function AdminPage({ tab }: { tab: Tab }) {
         <TabLink tab="roles" current={tab} href="/admin/roles" icon={Shield}>Roles<Count>{rolesQ.data.roles.length}</Count></TabLink>
         <TabLink tab="settings" current={tab} href="/admin/settings" icon={Settings}>Server settings</TabLink>
         <TabLink tab="sso" current={tab} href="/admin/sso" icon={LogIn}>Single sign-on</TabLink>
+        <TabLink tab="teams" current={tab} href="/admin/teams" icon={Users}>Teams</TabLink>
+        <TabLink tab="public-links" current={tab} href="/admin/public-links" icon={Shield}>Public links</TabLink>
         <TabLink tab="activity" current={tab} href="/admin/activity" icon={Clock}>Activity</TabLink>
         <TabLink tab="backups" current={tab} href="/admin/backups" icon={DatabaseBackup}>Backups</TabLink>
         <TabLink tab="security" current={tab} href="/admin/security" icon={Lock}>Security{warnings ? <Count warn>{warnings}</Count> : null}</TabLink>

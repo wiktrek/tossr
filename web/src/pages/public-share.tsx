@@ -16,6 +16,11 @@ import { DROPZONE_TITLE, dropzone, FROM, PFILE, PUBLIC_CARD, PublicFrame } from 
 const BIG_BUTTON = buttonVariants({ variant: 'primary', size: 'lg', block: true });
 
 interface ShareInfo {
+  rights: import('@/lib/types').Grant;
+  limited?: boolean;
+  watermark?: string;
+  title: string;
+  message: string;
   name: string;
   type: 'file' | 'folder';
   owner: string;
@@ -42,7 +47,7 @@ export function PublicSharePage({ token }: { token: string }) {
   const [round, setRound] = useState(0);
   const t = encodeURIComponent(token);
   const q = key ? `?k=${encodeURIComponent(key)}` : '';
-  useTitle(load.kind === 'ok' ? load.info.name : undefined);
+  useTitle(load.kind === 'ok' ? load.info.title || load.info.name : undefined);
 
   useEffect(() => {
     let live = true;
@@ -72,6 +77,19 @@ export function PublicSharePage({ token }: { token: string }) {
 
   const { info } = load;
   const fileUrl = (f: FileItem) => `/api/p/shares/${t}/files/${f.id}${q}`;
+  async function manage(action:string,file?:FileItem){
+    const name=action==='delete' ? (confirm('Delete '+file?.name+'?')?'yes':'') :
+      prompt(action==='edit'?'New file name':'Invite a viewer by username',file?.name || '');
+    if(!name)return;
+    try{
+      await api('POST','/api/p/shares/'+t+'/manage'+q,{action,id:file?.id,name});
+      toast('Saved');setRound(n=>n+1);
+    }catch(e){fail(e);}
+  }
+  const actions=(f:FileItem)=><>
+    {info.rights.edit && <Button size="sm" onClick={()=>manage('edit',f)}>Rename</Button>}
+    {info.rights.delete && <Button size="sm" onClick={()=>manage('delete',f)}>Delete</Button>}
+  </>;
   const single = info.type === 'file' ? info.files[0] : undefined;
   const meta = [`Shared by ${info.owner}`, plural(info.files.length, 'file'), fmtSize(info.total_size)];
   if (info.expires_at) meta.push(timeLeft(info.expires_at));
@@ -82,22 +100,23 @@ export function PublicSharePage({ token }: { token: string }) {
       <div className={PUBLIC_CARD}>
         <div className="flex items-center gap-2">
           {single ? <FileIcon name={single.name} mime={single.mime} /> : <FolderIcon icon={Folder} />}
-          <h1 className="min-w-0 flex-1 break-words">{info.name}</h1>
+          <h1 className="min-w-0 flex-1 break-words">{info.title || info.name}</h1>
         </div>
+        {info.title && <p className="break-words text-fg-3">{info.name}</p>}
         <p className={FROM}>{meta.join(' · ')}</p>
+        {info.message && <p className="mt-4 whitespace-pre-wrap break-words">{info.message}</p>}
+        {info.rights.reshare && <Button className="mt-3" onClick={()=>manage('reshare')}>Invite a viewer</Button>}
         {info.allow_upload ? <ShareUploader t={t} q={q} info={info} done={() => setRound(round + 1)} /> : null}
-        {single && previewKind(single) === 'image' ? (
+        {!info.limited && single && previewKind(single) === 'image' ? (
           <div className={cn(PREVIEW_BOX, 'mt-[18px]')}><img className="max-h-[72vh] max-w-full" src={fileUrl(single) + (q ? '&' : '?') + 'inline=1'} alt={single.name} /></div>
         ) : null}
+        {!info.limited && single && ['pdf','text'].includes(previewKind(single) || '') && <Button className="mt-4" onClick={() => previewDialog(single, fileUrl(single), info.watermark)}><Eye /> Preview document</Button>}
         <div className="mt-[18px] flex flex-col gap-3">
           {single ? (
-            <>
-              {previewKind(single) === "zip" && <Button onClick={() => previewDialog(single, fileUrl(single))}>View ZIP contents</Button>}
-              <a className={BIG_BUTTON} href={fileUrl(single)}><Download />{`Download · ${fmtSize(single.size)}`}</a>
-            </>
+            <>{actions(single)}{!info.limited && previewKind(single) === "zip" && <Button onClick={() => previewDialog(single, fileUrl(single))}>View ZIP contents</Button>}{info.rights.download && <a className={BIG_BUTTON} href={fileUrl(single)}><Download />{`Download · ${fmtSize(single.size)}`}</a>}</>
           ) : (
             <>
-              {info.files.length > 1 ? <a className={BIG_BUTTON} href={`/api/p/shares/${t}/zip${q}`}><Download />{`Download all as zip · ${fmtSize(info.total_size)}`}</a> : null}
+              {info.rights.download && info.files.length > 1 ? <a className={BIG_BUTTON} href={`/api/p/shares/${t}/zip${q}`}><Download />{`Download all as zip · ${fmtSize(info.total_size)}`}</a> : null}
               {info.files.length ? (
                 <div className="flex flex-col">
                   {info.files.map((f) => (
@@ -107,12 +126,12 @@ export function PublicSharePage({ token }: { token: string }) {
                         <div className="truncate" title={f.path || f.name}>{f.path || f.name}</div>
                         <div className="text-sm text-fg-3">{fmtSize(f.size)}</div>
                       </div>
-                      {previewKind(f) ? <Button variant="ghost" size="icon-sm" title="Preview" onClick={() => previewDialog(f, fileUrl(f))}><Eye /></Button> : null}
-                      <a className={buttonVariants({ size: 'sm' })} href={fileUrl(f)}><Download /><span className="max-md:hidden">Download</span></a>
+                      {!info.limited && previewKind(f) ? <Button variant="ghost" size="icon-sm" title="Preview" onClick={() => previewDialog(f, fileUrl(f), info.watermark)}><Eye /></Button> : null}
+                      {actions(f)}{info.rights.download && <a className={buttonVariants({ size: 'sm' })} href={fileUrl(f)}><Download /><span className="max-md:hidden">Download</span></a>}
                     </div>
                   ))}
                 </div>
-              ) : <p className="text-fg-2">This folder is empty.</p>}
+              ) : <p className="text-fg-2">{info.rights.view?'This folder is empty.':'Upload-only access.'}</p>}
             </>
           )}
         </div>

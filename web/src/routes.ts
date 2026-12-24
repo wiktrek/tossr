@@ -8,6 +8,7 @@ export const loaders = {
   files: () => import('./pages/files'),
   smart: () => import('./pages/files'),
   drops: () => import('./pages/drops'),
+  incoming: () => import('./pages/access'),
   devices: () => import('./pages/devices'),
   send: () => import('./pages/send'),
   shares: () => import('./pages/shares'),
@@ -43,6 +44,7 @@ const routes: RouteDef[] = [
   { re: /^\/smart\/([^/]+)$/, kind: 'app', page: 'smart', data: (m, qc) => qc.prefetchQuery(queries.smartFolder(m[1])) },
   { re: /^\/drops$/, kind: 'app', page: 'drops', data: (_m, qc) => qc.prefetchQuery(queries.drops()) },
   { re: /^\/drops\/([^/]+)$/, kind: 'app', page: 'drops', data: (m, qc) => qc.prefetchQuery(queries.drop(m[1])) },
+  { re: /^\/incoming$/, kind: 'app', page: 'incoming' },
   { re: /^\/shares$/, kind: 'app', page: 'shares', data: (_m, qc) => qc.prefetchQuery(queries.shares()) },
   { re: /^\/activity$/, kind: 'app', page: 'activity' },
   {
@@ -50,7 +52,7 @@ const routes: RouteDef[] = [
     data: (_m, qc) => { void qc.prefetchQuery(queries.sessions()); if (can('webdav')) void qc.prefetchQuery(queries.appPasswords()); },
   },
   {
-    re: /^\/admin(?:\/(settings|sso|activity|roles|security|backups))?$/, kind: 'admin', page: 'admin',
+    re: /^\/admin(?:\/(settings|sso|activity|roles|security|teams|public-links|backups))?$/, kind: 'admin', page: 'admin',
     data: (_m, qc) => { void qc.prefetchQuery(queries.adminUsers()); void qc.prefetchQuery(queries.adminRoles()); void qc.prefetchQuery(queries.adminSecurity()); },
   },
 ];

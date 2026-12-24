@@ -169,3 +169,9 @@
   input[type="checkbox"]:not(.sr-only):disabled { opacity: .5; cursor: default; }
   input[type="checkbox"]:not(.sr-only):focus-visible { outline-offset: 2px; }
 }
+
+@media (max-width: 720px) {
+  main button, aside button, aside nav a { min-height: 42px; min-width: 42px; }
+  main td { overflow-wrap: anywhere; }
+  input, textarea, select { font-size: 16px; }
+}
